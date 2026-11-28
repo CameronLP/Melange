@@ -3968,6 +3968,28 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return row
 
+    def build_expander_toggle(self, title, initial, on_change, store_as=None):
+        """An Adw.ExpanderRow whose enable switch reveals child rows -
+        the main-window equivalent of the mini-visualizers' progressive
+        disclosure. `on_change` receives the enable state."""
+        expander = Adw.ExpanderRow(title=title)
+        expander.set_show_enable_switch(True)
+        expander.bind_property(
+            "enable-expansion", expander, "expanded",
+            GObject.BindingFlags.BIDIRECTIONAL,
+        )
+        expander.set_enable_expansion(initial)
+
+        expander.connect(
+            "notify::enable-expansion",
+            lambda e, param: on_change(e.get_enable_expansion())
+        )
+
+        if store_as:
+            setattr(self, store_as, expander)
+
+        return expander
+
     def build_render_scale_control(self):
 
         def format_render_scale(value):
@@ -3989,15 +4011,6 @@ class MelangeWindow(Adw.ApplicationWindow):
     # Beat-Driven Cycle uses projectM's own beat detection ("hard cuts"):
     # a preset change when the volume jumps by more than Beat Threshold,
     # at most once per Minimum Time Between Cuts.
-    def build_beat_cycle_control(self):
-
-        return self.build_toggle_row(
-            "Beat-Driven Cycle",
-            False,
-            lambda enabled: self.projectm_view and self.projectm_view.set_beat_cuts(enabled=enabled),
-            store_as="beat_cycle_row"
-        )
-
     def on_color_sample_interval_changed(self, value):
 
         self.color_sample_interval = value
@@ -4382,9 +4395,15 @@ class MelangeWindow(Adw.ApplicationWindow):
                 "volume."
             )
         )
-        beat_group.add(self.build_beat_cycle_control())
-        beat_group.add(self.build_beat_threshold_control())
-        beat_group.add(self.build_beat_min_time_control())
+        beat_expander = self.build_expander_toggle(
+            "Beat-Driven Cycle",
+            False,
+            lambda enabled: self.projectm_view and self.projectm_view.set_beat_cuts(enabled=enabled),
+            store_as="beat_cycle_row",
+        )
+        beat_expander.add_row(self.build_beat_threshold_control())
+        beat_expander.add_row(self.build_beat_min_time_control())
+        beat_group.add(beat_expander)
 
         # Turned on/off from the main menu (Ctrl+T); this is its tuning.
         transparency_group = Adw.PreferencesGroup(
@@ -4538,6 +4557,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         def switch_field(widget):
             return (widget.get_active, widget.set_active)
 
+        def expander_field(widget):
+            return (widget.get_enable_expansion, widget.set_enable_expansion)
+
         return [
             ("sensitivity", *scale_field(self.sensitivity_scale)),
             ("cycle_interval", *scale_field(self.cycle_interval_scale)),
@@ -4550,7 +4572,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             # detector's values (a 1.1-3.0 multiplier, a cooldown) don't
             # mean the same thing for projectM's beat cuts. Keys from
             # older profiles (anti_aliasing, beat_mode, ...) are ignored.
-            ("beat_cycle", *switch_field(self.beat_cycle_row)),
+            ("beat_cycle", *expander_field(self.beat_cycle_row)),
             ("beat_threshold", *scale_field(self.beat_threshold_scale)),
             ("beat_min_time", *scale_field(self.beat_min_time_scale)),
         ]
