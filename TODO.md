@@ -2,36 +2,12 @@
 
 ## Urgent
 
-- [ ] **PERF**: Spectrogram aux window (aux_window.py) reported to
-      cause lag - not yet fixed, but a likely cause is already visible
-      from the code: `render_spectrogram` redraws its *entire* history
-      (up to `SPECTROGRAM_COLUMNS` = 200 columns x `num_bars` bars,
-      12,800 rectangle fills at the default settings, more with a
-      higher bar count) on every single `on_draw`, and `on_draw` fires
-      on every `push_audio()` call - which is every audio chunk
-      forwarded from `window.py`'s `forward_audio_to_aux_windows`
-      (tens of times/sec while audio plays, the same delivery rate
-      noted elsewhere in this file for the main webview audio bridge),
-      not just when `update_spectrogram_columns` actually appends a
-      *new* column (throttled separately, to `SPECTROGRAM_FRAME_INTERVAL`
-      = every 50ms). So ~199 of every 200 redraws re-fill columns that
-      haven't changed since the last frame, for no visible benefit -
-      only the newest column ever actually differs between two
-      consecutive draws at the current 50ms column rate. Likely fix:
-      cache the already-drawn history to an offscreen Cairo
-      `ImageSurface`/`cairo.Group` and blit-plus-append instead of
-      redrawing from scratch each time, or throttle `queue_draw`
-      itself (in `push_audio`) to the same 50ms cadence for this kind
-      specifically rather than firing on every audio chunk. The pure-
-      Python FFT (`fft`, radix-2 Cooley-Tukey on `FFT_SIZE` = 2048
-      samples, no numpy) is already correctly throttled to the 50ms
-      column rate and is a secondary suspect at most - worth
-      profiling rather than assuming, but the redraw path above is the
-      more obviously wasteful one from a straight code read. Also
-      worth checking: whether having Spectrum *and* Spectrogram open
-      at once doubles FFT cost for no reason, since each keeps its own
-      separate `spectrum_buffer`/FFT call with no sharing between
-      windows.
+- [x] **PERF (resolved 2026-11-28)**: Spectrogram lag — fixed by caching the
+      drawn history to an offscreen image (`update_spectrogram_image`: one pixel
+      per cell, newest column appended) instead of re-filling ~12,800 rects every
+      frame. The FFT is already throttled to the 50ms column rate; the
+      spectrum+spectrogram "double FFT" question is minor (each FFT is throttled
+      and cheap at FFT_SIZE 2048).
 - [ ] **BUG**: In fullscreen, if the mouse cursor comes to rest over
       the window (rather than moving off it or leaving entirely), the
       toolbar/cursor never auto-hides. Reported by the user, not yet

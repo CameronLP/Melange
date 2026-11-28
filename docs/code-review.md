@@ -222,9 +222,55 @@ save-list attr lacking a descriptor (outside the explicit camera list).
 
 ---
 
-## 7. Suggested sequencing
+## 7. Status & sequencing
 
-- **PR1** — Phase 0 + Phase 1 (correctness + leaks; highest risk/impact).
+Completed (committed):
+- **PR1** — Phase 0 + Phase 1 (correctness + leaks).
 - **PR2** — Phase 3 (persistence unification + S1/S2).
 - **PR3** — Phase 2 (restore dropped options).
-- **PR4** — Phase 4 (structural + cleanup + i18n + perf backlog).
+- Plus: progressive disclosure (`Adw.ExpanderRow`) for mini-viz toggle parents
+  and the main window's Beat-Driven Cycle; Light/Dark/Transparent backgrounds;
+  organization (Gradient Direction → Colors, terrain/waterfall palette colors,
+  dvd regroup); palette "Custom" + Low/High Color reachable; peak-hold
+  "Hold Line Thickness" under Peak Hold; a settings-effectiveness audit.
+
+Remaining: the revised Phase 4 items below.
+
+---
+
+## 8. Plan review (2026-11-28)
+
+A re-review of the plan against the render code. Method: compare every Scale
+descriptor's range against its render use and the old builder; flag any default
+outside its own range (silent clamp); check Choice defaults vs options.
+
+**Confirmed real issues**
+- **Oscilloscope "Time Base" — SEVERE.** Descriptor is `1–20` ("x") but the
+  render treats it as a **sample count** (`count = min(scope_time_base, n)`,
+  default 1024, buffer 4096; old range 256–2048). The slider clamps the display
+  and, if touched, drops the scope to 1–20 samples. Fix: `min=256, max=2048,
+  step=32`.
+- **`freq_max` "Highest Frequency" — MINOR.** Descriptor max 20000 vs default
+  `SAMPLE_RATE/2 = 22050`. Fix: raise max to 22050 or lower the default.
+
+**Plan claims now stale**
+- **Spectrogram perf is already fixed** — `update_spectrogram_image`
+  (`aux_window.py:4320`) caches one pixel per cell into an offscreen image; the
+  old ~12,800-fills/frame path is gone. Remove the perf backlog item (Phase 4 #21)
+  and the `TODO.md` "Urgent: spectrogram lag" entry.
+- **Cross-group expanders (Show Background / Lock to Window)** are not worth
+  doing — children live in different groups. Keep `set_visible` gating.
+
+**Benign range changes** (render tolerates them; confirm intentional):
+`spectrogram_speed` (0.25–4 → 1–10), `vector_dot_size` (0.5–4 → 1–8),
+`vector_persistence` (0.5–0.98 → 0–0.95), `terrain/waterfall_zoom` (0.4–3 →
+0.25–4), `pipes_rotate_speed` (0–30 → 1–60), `color_ceiling` (0.1–1 → 0.5–2),
+`pipes_fade_seconds` (0.2–4 → 0–5), `waterfall_height_scale` (0–1.5 → 0–2),
+`xy_line_width` (0.5–5 → 0.5–6).
+
+**Revised Phase 4**
+1. Fix oscilloscope "Time Base" range (256–2048).
+2. Fix `freq_max` max/default mismatch.
+3. Prune stale `TODO.md` (spectrogram perf + WebKit/Butterchurn refs).
+4. i18n (deferred — no translations yet).
+
