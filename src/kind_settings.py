@@ -38,9 +38,11 @@ FRAME_RATE_CHOICES = [
 ]
 
 BACKGROUND_CHOICES = [
+    ("system", "System Theme"),
+    ("light", "Light"),
+    ("dark", "Dark"),
     ("custom", "Color"),
     ("main", "Main Visualizer"),
-    ("system", "System Theme"),
     ("transparent", "Transparent"),
 ]
 
@@ -65,21 +67,24 @@ SPECTRUM_GRADIENT_CHOICES = [
     ("vertical", "Vertical"), ("lengthwise", "Lengthwise"),
 ]
 
+SCOPE_GRADIENT_CHOICES = [
+    ("lengthwise", "Lengthwise"), ("vertical", "Vertical (Amplitude)"),
+]
+
 VU_STYLE_CHOICES = [
     ("bars", "Bars"), ("led", "LED"), ("needle", "Needle"),
 ]
 
 LED_PEAK_STYLE_CHOICES = [
-    ("line", "Line"), ("dot", "Dot"), ("glow", "Glow"),
+    ("line", "Line"), ("outline", "Outline"), ("filled", "Filled"),
 ]
 
 PEAK_HOLD_TINT_CHOICES = [
     ("white", "White"), ("meter", "Meter Color"), ("custom", "Custom"),
+    ("main", "Main Visualizer"),
 ]
 
 PEAK_SCALE_CHOICES = [("db", "Decibels"), ("linear", "Linear")]
-
-PIPE_STYLE_CHOICES = [("round", "Round"), ("square", "Square")]
 
 TERRAIN_AUTO_ROTATE_CHOICES = [
     ("none", "None"), ("cw", "Clockwise"), ("ccw", "Counter-Clockwise"),
@@ -112,15 +117,28 @@ def frequency_range_group() -> Group:
     ])
 
 
-def peak_hold_group() -> Group:
+def _peak_hold_style_visible(w) -> bool:
+    """The hold Style (Line/Outline/Filled) only applies to LED-style
+    meters; the Peak meter and bar/needle VU have no LED hold marker."""
+    if not w.peak_hold:
+        return False
+    if w.kind == "vu":
+        return getattr(w, "vu_style", None) == "led"
+    if w.kind == "spectrum":
+        return getattr(w, "spectrum_style", None) == "led"
+    return False
+
+
+def peak_hold_group(hold_line_thickness_attr=None) -> Group:
     """Shared by VU / Peak / Spectrum meters."""
-    return Group("Peak Hold", [
+    items = [
         Toggle(attr="peak_hold", title="Peak Hold"),
         Choice(
             attr="peak_hold_style",
             title="Style",
             options=LED_PEAK_STYLE_CHOICES,
-            visible_when=lambda w: w.peak_hold,
+            visible_when=_peak_hold_style_visible,
+            depends_on="peak_hold",
         ),
         Scale(
             attr="peak_hold_seconds",
@@ -129,24 +147,46 @@ def peak_hold_group() -> Group:
             max=4.0,
             step=0.1,
             visible_when=lambda w: w.peak_hold,
+            depends_on="peak_hold",
         ),
         Choice(
             attr="peak_hold_tint",
-            title="Tint",
+            title="Peak Color",
             options=PEAK_HOLD_TINT_CHOICES,
             visible_when=lambda w: w.peak_hold,
+            depends_on="peak_hold",
         ),
         Color(
             attr="peak_hold_color",
             title="Custom Color",
             visible_when=lambda w: w.peak_hold and w.peak_hold_tint == "custom",
+            depends_on="peak_hold",
         ),
-    ])
+    ]
+
+    if hold_line_thickness_attr:
+        items.append(Scale(
+            attr=hold_line_thickness_attr,
+            title="Hold Line Thickness",
+            min=0.5,
+            max=3.0,
+            step=0.25,
+            format_fn=format_times,
+            visible_when=lambda w: w.peak_hold,
+            depends_on="peak_hold",
+        ))
+
+    return Group("Peak Hold", items)
 
 
-def color_group() -> Group:
-    """Shared color palette / style group for bar/line kinds."""
-    return Group("Colors", [
+def color_group(gradient_direction_attr=None, gradient_direction_choices=None) -> Group:
+    """Shared color palette / style group for bar/line kinds.
+
+    `gradient_direction_attr` optionally names a per-kind attribute (and
+    `gradient_direction_choices` its options) for a "Gradient Direction"
+    dropdown, shown only while the Color Style is Gradient.
+    """
+    items = [
         Choice(
             attr="color_style",
             title="Color Style",
@@ -163,28 +203,89 @@ def color_group() -> Group:
                 w.color_style == "solid"
                 or (w.color_style == "classic" and getattr(w, "vu_style", None) == "needle")
             ),
+            depends_on="color_style",
         ),
         Choice(
             attr="line_gradient",
             title="Gradient",
             options=GRADIENT_CHOICES,
             visible_when=lambda w: w.color_style == "gradient",
+            depends_on="color_style",
         ),
+    ]
+
+    if gradient_direction_attr:
+        items.append(Choice(
+            attr=gradient_direction_attr,
+            title="Gradient Direction",
+            options=gradient_direction_choices or SPECTRUM_GRADIENT_CHOICES,
+            visible_when=lambda w: w.color_style == "gradient",
+            depends_on="color_style",
+        ))
+
+    items += [
         Color(
             attr="line_color_lo",
             title="Low Color",
             visible_when=lambda w: w.color_style == "gradient" and w.line_gradient == "gradient",
+            depends_on="color_style",
         ),
         Color(
             attr="line_color_hi",
             title="High Color",
             visible_when=lambda w: w.color_style == "gradient" and w.line_gradient == "gradient",
+            depends_on="color_style",
         ),
         Toggle(
             attr="reverse_colors",
             title="Reverse Colors",
-            visible_when=lambda w: w.color_style in ("gradient", "classic"),
+            visible_when=lambda w: w.color_style == "gradient",
+            depends_on="color_style",
         ),
+        Scale(
+            attr="color_sync",
+            title="Match Main Visualizer",
+            subtitle="Blend colors toward the main visualizer palette",
+            min=0.0,
+            max=1.0,
+            step=0.05,
+            format_fn=lambda v: f"{v:.0%}",
+        ),
+    ]
+
+    return Group("Colors", items)
+
+
+def palette_colors_group(prefix) -> Group:
+    """Palette-based Colors group for spectrogram / terrain / waterfall.
+
+    These kinds color by a heatmap palette rather than the solid/classic/
+    gradient line styles, so they share this group (parameterized by the
+    per-kind attribute prefix) instead of color_group().
+    """
+    return Group("Colors", [
+        Choice(attr=f"{prefix}_palette", title="Palette", options=GRADIENT_CHOICES),
+        Color(
+            attr=f"{prefix}_color_lo",
+            title="Low Color",
+            visible_when=lambda w: getattr(w, f"{prefix}_palette") == "gradient",
+            depends_on=f"{prefix}_palette",
+        ),
+        Color(
+            attr=f"{prefix}_color_hi",
+            title="High Color",
+            visible_when=lambda w: getattr(w, f"{prefix}_palette") == "gradient",
+            depends_on=f"{prefix}_palette",
+        ),
+        Scale(
+            attr=f"{prefix}_color_ceiling",
+            title="Color Ceiling",
+            min=0.5,
+            max=2.0,
+            step=0.05,
+            format_fn=format_times,
+        ),
+        Toggle(attr="reverse_colors", title="Reverse Colors"),
         Scale(
             attr="color_sync",
             title="Match Main Visualizer",
@@ -210,6 +311,7 @@ def background_group() -> Group:
             attr="background_color",
             title="Background Color",
             visible_when=lambda w: w.background_mode == "custom",
+            depends_on="background_mode",
         ),
     ])
 
@@ -245,6 +347,8 @@ def dvd_settings() -> list:
                 step=2,
                 format_fn=lambda v: f"{v:.0f}px",
             ),
+        ]),
+        Group("Motion", [
             Scale(
                 attr="dvd_speed_scale",
                 title="Speed",
@@ -271,6 +375,7 @@ def dvd_settings() -> list:
                 max=2.5,
                 step=0.05,
                 visible_when=lambda w: w.dvd_beats_enabled,
+                depends_on="dvd_beats_enabled",
             ),
         ]),
         background_group(),
@@ -304,7 +409,10 @@ def oscilloscope_settings() -> list:
                 format_fn=format_px,
             ),
         ]),
-        color_group(),
+        color_group(
+            gradient_direction_attr="scope_gradient_direction",
+            gradient_direction_choices=SCOPE_GRADIENT_CHOICES,
+        ),
         background_group(),
         window_group(),
     ]
@@ -337,6 +445,23 @@ def xy_scope_settings() -> list:
                 title="Maintain Aspect Ratio",
                 subtitle="Keep the plot and the window square",
             ),
+            Scale(
+                attr="scope_scale_x",
+                title="X Scale",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=lambda v: f"{v:.2f}x",
+            ),
+            Scale(
+                attr="scope_scale_y",
+                title="Y Scale",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=lambda v: f"{v:.2f}x",
+            ),
+            Toggle(attr="show_labels", title="Show Labels"),
         ]),
         color_group(),
         background_group(),
@@ -373,6 +498,23 @@ def vectorscope_settings() -> list:
                 title="Maintain Aspect Ratio",
                 subtitle="Keep the plot and the window square",
             ),
+            Scale(
+                attr="scope_scale_x",
+                title="X Scale",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=lambda v: f"{v:.2f}x",
+            ),
+            Scale(
+                attr="scope_scale_y",
+                title="Y Scale",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=lambda v: f"{v:.2f}x",
+            ),
+            Toggle(attr="show_labels", title="Show Labels"),
         ]),
         color_group(),
         background_group(),
@@ -403,6 +545,7 @@ def vu_meter_settings() -> list:
                 max=30,
                 step=1,
                 visible_when=lambda w: w.vu_style == "led",
+                depends_on="vu_style",
             ),
             Scale(
                 attr="vu_yellow_zone",
@@ -412,6 +555,7 @@ def vu_meter_settings() -> list:
                 max=0.9,
                 step=0.05,
                 visible_when=lambda w: w.vu_style == "led",
+                depends_on="vu_style",
             ),
             Scale(
                 attr="vu_red_zone",
@@ -421,18 +565,20 @@ def vu_meter_settings() -> list:
                 max=0.98,
                 step=0.05,
                 visible_when=lambda w: w.vu_style == "led",
+                depends_on="vu_style",
             ),
             Scale(
-                attr="vu_led_thickness",
-                title="Line Thickness",
+                attr="decay",
+                title="Decay",
                 min=0.5,
-                max=3.0,
-                step=0.25,
-                format_fn=format_times,
+                max=0.98,
+                step=0.01,
+                format_fn=lambda v: f"{v:.2f}",
             ),
+            Toggle(attr="show_labels", title="Show Labels"),
         ]),
         color_group(),
-        peak_hold_group(),
+        peak_hold_group(hold_line_thickness_attr="vu_led_thickness"),
         background_group(),
         window_group(),
     ]
@@ -448,16 +594,17 @@ def peak_meter_settings() -> list:
                 subtitle="Decibels spread out quiet levels; Linear is raw amplitude",
             ),
             Scale(
-                attr="peak_line_thickness",
-                title="Hold Line Thickness",
+                attr="decay",
+                title="Decay",
                 min=0.5,
-                max=3.0,
-                step=0.25,
-                format_fn=format_times,
+                max=0.98,
+                step=0.01,
+                format_fn=lambda v: f"{v:.2f}",
             ),
+            Toggle(attr="show_labels", title="Show Labels"),
         ]),
         color_group(),
-        peak_hold_group(),
+        peak_hold_group(hold_line_thickness_attr="peak_line_thickness"),
         background_group(),
         window_group(),
     ]
@@ -485,6 +632,7 @@ def spectrum_settings() -> list:
                 max=64,
                 step=2,
                 visible_when=lambda w: w.spectrum_style == "led",
+                depends_on="spectrum_style",
             ),
             Scale(
                 attr="spectrum_yellow_zone",
@@ -494,6 +642,7 @@ def spectrum_settings() -> list:
                 max=0.9,
                 step=0.05,
                 visible_when=lambda w: w.spectrum_style == "led",
+                depends_on="spectrum_style",
             ),
             Scale(
                 attr="spectrum_red_zone",
@@ -503,6 +652,7 @@ def spectrum_settings() -> list:
                 max=0.98,
                 step=0.05,
                 visible_when=lambda w: w.spectrum_style == "led",
+                depends_on="spectrum_style",
             ),
             Scale(
                 attr="spectrum_height_scale",
@@ -513,23 +663,18 @@ def spectrum_settings() -> list:
                 format_fn=format_times,
             ),
             Scale(
-                attr="spectrum_led_thickness",
-                title="Line Thickness",
+                attr="decay",
+                title="Decay",
                 min=0.5,
-                max=3.0,
-                step=0.25,
-                format_fn=format_times,
-            ),
-            Choice(
-                attr="spectrum_gradient_direction",
-                title="Gradient Direction",
-                options=SPECTRUM_GRADIENT_CHOICES,
+                max=0.98,
+                step=0.01,
+                format_fn=lambda v: f"{v:.2f}",
             ),
             Toggle(attr="show_labels", title="Show Labels"),
             Toggle(attr="mirror_reflection", title="Mirror Reflection"),
         ]),
-        color_group(),
-        peak_hold_group(),
+        color_group(gradient_direction_attr="spectrum_gradient_direction"),
+        peak_hold_group(hold_line_thickness_attr="spectrum_led_thickness"),
         background_group(),
         window_group(),
     ]
@@ -551,24 +696,16 @@ def spectrogram_settings() -> list:
                 step=1,
                 format_fn=lambda v: f"{v:.0f}x",
             ),
-        ]),
-        Group("Colors", [
-            Choice(
-                attr="spectrogram_palette",
-                title="Palette",
-                options=PALETTE_LABELS,
-            ),
-            Color(attr="spectrogram_color_lo", title="Low Color"),
-            Color(attr="spectrogram_color_hi", title="High Color"),
             Scale(
-                attr="spectrogram_color_ceiling",
-                title="Color Ceiling",
-                min=0.5,
-                max=2.0,
-                step=0.05,
-                format_fn=format_times,
+                attr="num_bars",
+                title="Frequency Bins",
+                min=4,
+                max=64,
+                step=1,
             ),
+            Toggle(attr="show_labels", title="Show Labels"),
         ]),
+        palette_colors_group("spectrogram"),
         frequency_range_group(),
         background_group(),
         window_group(),
@@ -578,20 +715,12 @@ def spectrogram_settings() -> list:
 def terrain_settings() -> list:
     return [
         Group("Display", [
-            Choice(
-                attr="terrain_palette",
-                title="Palette",
-                options=PALETTE_LABELS,
-            ),
-            Color(attr="terrain_color_lo", title="Low Color"),
-            Color(attr="terrain_color_hi", title="High Color"),
             Scale(
-                attr="terrain_color_ceiling",
-                title="Color Ceiling",
-                min=0.5,
-                max=2.0,
-                step=0.05,
-                format_fn=format_times,
+                attr="num_bars",
+                title="Ridge Points",
+                min=4,
+                max=64,
+                step=1,
             ),
             Scale(
                 attr="terrain_zoom",
@@ -611,14 +740,17 @@ def terrain_settings() -> list:
                 step=1,
                 format_fn=format_dps,
                 visible_when=lambda w: w.terrain_auto_rotate,
+                depends_on="terrain_auto_rotate",
             ),
             Choice(
                 attr="terrain_rotate_direction",
                 title="Rotate Direction",
                 options=[(1, "Clockwise"), (-1, "Counter-Clockwise")],
                 visible_when=lambda w: w.terrain_auto_rotate,
+                depends_on="terrain_auto_rotate",
             ),
         ]),
+        palette_colors_group("terrain"),
         frequency_range_group(),
         background_group(),
         window_group(),
@@ -628,20 +760,12 @@ def terrain_settings() -> list:
 def waterfall_settings() -> list:
     return [
         Group("Display", [
-            Choice(
-                attr="waterfall_palette",
-                title="Palette",
-                options=PALETTE_LABELS,
-            ),
-            Color(attr="waterfall_color_lo", title="Low Color"),
-            Color(attr="waterfall_color_hi", title="High Color"),
             Scale(
-                attr="waterfall_color_ceiling",
-                title="Color Ceiling",
-                min=0.5,
-                max=2.0,
-                step=0.05,
-                format_fn=format_times,
+                attr="num_bars",
+                title="Frequency Bins",
+                min=4,
+                max=64,
+                step=1,
             ),
             Scale(
                 attr="waterfall_zoom",
@@ -670,14 +794,17 @@ def waterfall_settings() -> list:
                 step=1,
                 format_fn=format_dps,
                 visible_when=lambda w: w.waterfall_auto_rotate,
+                depends_on="waterfall_auto_rotate",
             ),
             Choice(
                 attr="waterfall_rotate_direction",
                 title="Rotate Direction",
                 options=[(1, "Clockwise"), (-1, "Counter-Clockwise")],
                 visible_when=lambda w: w.waterfall_auto_rotate,
+                depends_on="waterfall_auto_rotate",
             ),
         ]),
+        palette_colors_group("waterfall"),
         frequency_range_group(),
         background_group(),
         window_group(),
@@ -687,11 +814,6 @@ def waterfall_settings() -> list:
 def pipes_settings() -> list:
     return [
         Group("Display", [
-            Choice(
-                attr="pipes_style",
-                title="Tube Style",
-                options=PIPE_STYLE_CHOICES,
-            ),
             Scale(
                 attr="pipes_max_pipes",
                 title="Max Pipes",
@@ -707,6 +829,22 @@ def pipes_settings() -> list:
                 step=0.5,
                 format_fn=format_px,
             ),
+            Scale(
+                attr="pipes_speed_scale",
+                title="Speed",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=format_times,
+            ),
+            Scale(
+                attr="pipes_reactivity",
+                title="Audio Reactivity",
+                min=0.0,
+                max=2.5,
+                step=0.05,
+                format_fn=format_times,
+            ),
             Toggle(attr="pipes_fade_enabled", title="Fade on Reset"),
             Scale(
                 attr="pipes_fade_seconds",
@@ -716,6 +854,7 @@ def pipes_settings() -> list:
                 step=0.1,
                 format_fn=lambda v: f"{v:.1f}s",
                 visible_when=lambda w: w.pipes_fade_enabled,
+                depends_on="pipes_fade_enabled",
             ),
             Toggle(
                 attr="pipes_auto_rotate",
@@ -729,6 +868,14 @@ def pipes_settings() -> list:
                 step=1,
                 format_fn=format_dps,
                 visible_when=lambda w: w.pipes_auto_rotate,
+                depends_on="pipes_auto_rotate",
+            ),
+            Choice(
+                attr="pipes_rotate_direction",
+                title="Rotate Direction",
+                options=[(1, "Clockwise"), (-1, "Counter-Clockwise")],
+                visible_when=lambda w: w.pipes_auto_rotate,
+                depends_on="pipes_auto_rotate",
             ),
             Toggle(
                 attr="pipes_beats_enabled",
@@ -742,18 +889,40 @@ def pipes_settings() -> list:
                 max=2.5,
                 step=0.05,
                 visible_when=lambda w: w.pipes_beats_enabled,
+                depends_on="pipes_beats_enabled",
+            ),
+            Toggle(
+                attr="pipes_beat_rotation_enabled",
+                title="Beat Rotation",
+                visible_when=lambda w: w.pipes_beats_enabled,
+                depends_on="pipes_beats_enabled",
+            ),
+            Toggle(
+                attr="pipes_beat_zoom_enabled",
+                title="Beat Zoom",
+                visible_when=lambda w: w.pipes_beats_enabled,
+                depends_on="pipes_beats_enabled",
             ),
             Toggle(
                 attr="pipes_pulse_width",
                 title="Pulse Width",
                 subtitle="Tube width reacts to audio",
             ),
+            Toggle(attr="pipes_pulse_color", title="Pulse Color"),
             Toggle(
                 attr="pipes_tube_shading",
                 title="Tube Shading",
                 subtitle="Pseudo-3D glossy highlight",
             ),
+            Toggle(attr="pipes_show_grid", title="Show Grid"),
         ]),
+        Group("Colors", [
+            Color(attr="pipes_band_colors", index=0, title="Bass Color"),
+            Color(attr="pipes_band_colors", index=1, title="Low Mid Color"),
+            Color(attr="pipes_band_colors", index=2, title="High Mid Color"),
+            Color(attr="pipes_band_colors", index=3, title="Treble Color"),
+        ]),
+        background_group(),
         window_group(),
     ]
 
@@ -776,8 +945,26 @@ KIND_REGISTRY = {
     "pipes": pipes_settings,
 }
 
-# Convenience export for wiring up in aux_window.py
-SAVED_SETTINGS = collect_saved_attrs(KIND_REGISTRY)
+# Attrs that persist per kind but have no descriptor row. This is the
+# single source of truth for what gets saved: every saved attr must be
+# either in a descriptor (collected below) or listed here.
+HIDDEN_ATTRS = [
+    # 3D camera state, changed by drag/scroll/reset-view, not a settings row.
+    "terrain_azimuth", "terrain_elevation", "terrain_pan_x", "terrain_pan_y",
+    "waterfall_azimuth", "waterfall_elevation", "waterfall_pan_x", "waterfall_pan_y",
+    "pipes_azimuth", "pipes_elevation", "pipes_pan_x", "pipes_pan_y",
+    "pipes_zoom",
+    # Window-level state without a descriptor row.
+    "compact_mode",
+    "view_hint_shown",
+    # Derived from the main window's "Main Viz Style" dropdown.
+    "main_bg_plain",
+]
+
+# Convenience export for wiring up in aux_window.py. Derived from the
+# descriptors so a new setting can't silently stop being saved, and the
+# hidden list above so camera/window state still persists.
+SAVED_SETTINGS = collect_saved_attrs(KIND_REGISTRY) + HIDDEN_ATTRS
 
 # Legacy migration map: old attr -> new attr
 LEGACY_ATTR_MAP = {

@@ -114,6 +114,43 @@
 
 ### Requested 2026-11-25
 
+- [ ] Use the collapsible expander row (`Adw.ExpanderRow`) for progressive
+      disclosure in the *main window's* settings too, matching the mini
+      visualizers' settings dialogs (`mini_viz_settings.py`). Candidates:
+      the Visualizers > Background group (where "Apply to Backgrounds"
+      reveals the sync controls) and any Preferences row whose children
+      depend on a parent toggle. Keeps one consistent disclosure pattern
+      app-wide instead of a separate show/hide style in window.py.
+
+- [ ] Restore X Scale / Y Scale for the X-Y and Vector scopes (dropped in
+      the declarative migration). The attrs `scope_scale_x`/`scope_scale_y`
+      are still read by the render code but have no settings row; add a
+      Scale (0.25–3.0, default 1.0) to `xy_scope_settings` and
+      `vectorscope_settings`. Part of the "restore dropped options" pass.
+
+- [ ] Move the Peak meter's "Hold Line Thickness" (`peak_line_thickness`)
+      out of Display into the Peak Hold section — it only affects the hold
+      marker, and only when Peak Hold is on.
+
+- [ ] Peak Hold's "Style" (Line/Outline/Filled) only applies to LED-style
+      meters, so it does nothing on the Peak meter or bar/needle VU. Hide
+      it except when VU/Spectrum are in LED mode (or drop it to a single
+      line style).
+
+- [ ] Peak meter "Reverse Colors" doesn't work — the shared `reverse_colors`
+      toggle has no effect on the Peak meter (investigate why; likely the
+      peak rendering path never reads `reverse_colors`).
+
+- [ ] Review the Color Style group's organization and its show/hide
+      (appearing) patterns across *all* mini-visualizers for consistency —
+      which sub-settings appear for each style (solid/classic/gradient),
+      and whether the grouping reads the same in every kind.
+
+- [ ] Restore the Pipes per-band color pickers (`pipes_band_colors`, a list
+      of four Gdk.RGBA) — needs a list-aware color descriptor (or splitting
+      into four attrs), since the current `Color` setting only sets a whole
+      attribute.
+
 - [ ] With the main visualizer off (menu > Main Visualizer), the window
       should act like an ordinary window, since there's nothing to show:
       - the title bar drops the preset name. Likely: build_window_title()

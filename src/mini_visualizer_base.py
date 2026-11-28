@@ -44,48 +44,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 import cairo
 
-
 # Remembered between launches, per kind, in
 # ~/.config/melange/mini_visualizers.json (see load_saved_settings).
-# Everything a setting control changes, plus the 3D views' camera.
-SAVED_SETTINGS = [
-    "color", "color_style", "line_gradient", "line_color_lo", "line_color_hi", "num_bars", "decay", "show_labels",
-    "mirror_reflection", "maintain_aspect_ratio",
-    "scope_scale_x", "scope_scale_y",
-    "xy_line_width", "xy_points", "xy_curved",
-    "vu_style", "peak_hold", "peak_hold_style", "vu_segments", "vu_height_scale",
-    "vu_yellow_zone", "vu_red_zone",
-    "peak_hold_seconds", "peak_hold_fall_rate", "peak_hold_color_mode", "peak_hold_tint", "peak_line_thickness", "vu_led_thickness", "spectrum_led_thickness", "peak_hold_color",
-    "spectrum_height_scale", "spectrum_style", "spectrum_gradient_direction", "spectrum_led_segments",
-    "spectrum_yellow_zone", "spectrum_red_zone",
-    "scope_time_base", "scope_trigger", "scope_gradient_direction", "vector_persistence", "vector_dot_size",
-    "spectrogram_vertical", "spectrogram_speed", "spectrogram_palette",
-    "spectrogram_color_lo", "spectrogram_color_hi", "spectrogram_color_ceiling",
-    "terrain_palette", "terrain_color_lo", "terrain_color_hi",
-    "terrain_color_ceiling", "terrain_zoom", "terrain_show_axes",
-    "terrain_azimuth", "terrain_elevation",
-    "waterfall_palette", "waterfall_color_lo", "waterfall_color_hi",
-    "waterfall_color_ceiling", "waterfall_textured", "waterfall_height_scale",
-    "waterfall_zoom", "waterfall_show_axes",
-    "waterfall_azimuth", "waterfall_elevation",
-    "icon_name", "dvd_speed_scale", "dvd_base_size",
-    "dvd_reactivity", "dvd_beats_enabled", "dvd_beat_sensitivity",
-    "pipes_max_pipes", "pipes_base_width", "pipes_band_colors",
-    "pipes_speed_scale", "pipes_reactivity", "pipes_show_grid",
-    "pipes_fade_enabled", "pipes_fade_seconds", "pipes_auto_rotate",
-    "pipes_rotate_speed", "pipes_rotate_direction", "pipes_beats_enabled", "pipes_beat_rotation_enabled",
-    "pipes_beat_zoom_enabled", "pipes_pulse_width", "pipes_pulse_color",
-    "pipes_tube_shading", "pipes_zoom", "pipes_azimuth", "pipes_elevation",
-    # Shared (every kind)
-    "background_mode", "main_bg_plain", "background_color", "gain", "frame_rate_cap",
-    "compact_mode", "freq_min", "freq_max", "xy_goniometer",
-    "terrain_auto_rotate", "terrain_rotate_speed", "terrain_rotate_direction",
-    "waterfall_auto_rotate", "waterfall_rotate_speed", "waterfall_rotate_direction",
-    "view_hint_shown", "vector_auto_gain", "reverse_colors",
-    "terrain_pan_x", "terrain_pan_y", "waterfall_pan_x", "waterfall_pan_y",
-    "pipes_pan_x", "pipes_pan_y",
-    "scope_line_width", "peak_scale", "color_sync",
-]
+# Derived from the kind descriptors + HIDDEN_ATTRS (see kind_settings.py)
+# so a new setting can't silently stop being saved, and nothing is saved
+# that no longer has a control.
+from melange.kind_settings import SAVED_SETTINGS
 
 
 # Starting camera (azimuth, elevation in degrees) of the 3D kinds -
@@ -413,7 +377,10 @@ STYLE_CHOICES = [("solid", "Solid"), ("gradient", "Gradient")]
 
 PEAK_HOLD_COLOR_CHOICES = [("auto", "Automatic"), ("custom", "Custom"), ("main", "Main Visualizer")]
 
-PEAK_HOLD_TINT_CHOICES = [("brighter", "Brighter"), ("same", "Same"), ("dimmer", "Dimmer")]
+PEAK_HOLD_TINT_CHOICES = [
+    ("white", "White"), ("meter", "Meter Color"), ("custom", "Custom"),
+    ("main", "Main Visualizer"),
+]
 
 
 METER_STYLE_CHOICES = [("classic", "Classic")] + STYLE_CHOICES
@@ -434,8 +401,13 @@ COLOR_ROW_ORDER = [
 # A color (Background Color), the main visualizer's darkest color, or
 # see-through to the desktop.
 BACKGROUND_CHOICES = [
-    ("custom", "Color"), ("main", "Main Visualizer"), ("system", "System Theme"), ("transparent", "Transparent"),
+    ("system", "System Theme"), ("light", "Light"), ("dark", "Dark"),
+    ("custom", "Color"), ("main", "Main Visualizer"), ("transparent", "Transparent"),
 ]
+
+# Fixed dark/light canvas colors (also used by theme_background_rgb).
+BACKGROUND_DARK_RGB = (0.05, 0.05, 0.06)
+BACKGROUND_LIGHT_RGB = (0.90, 0.90, 0.91)
 
 
 # 0 = redraw on every audio chunk (no cap).
@@ -611,7 +583,7 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
             descriptors = KIND_REGISTRY[self.kind]()
             page = _build_page(self, descriptors)
             self.zoom_scale = None
-            zoom_row = self.settings_rows.get("Zoom")
+            zoom_row = self.settings_rows.get(f"{self.kind}_zoom")
             if zoom_row is not None and self.kind in VIEW_KINDS:
                 self.zoom_scale = next(
                     (w for w in self.iter_widgets(zoom_row) if isinstance(w, Gtk.Scale)), None
@@ -863,6 +835,12 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         if self.background_mode == "transparent":
             return None
 
+        if self.background_mode == "dark":
+            return BACKGROUND_DARK_RGB
+
+        if self.background_mode == "light":
+            return BACKGROUND_LIGHT_RGB
+
         if self.background_mode == "main":
             if getattr(self, "main_bg_plain", False):
                 if Adw.StyleManager.get_default().get_dark():
@@ -910,9 +888,9 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         # Queried at every draw: Adw.StyleManager already reflects the
         # app's Light/Dark/Follow System choice.
         if Adw.StyleManager.get_default().get_dark():
-            return (0.05, 0.05, 0.06)
+            return BACKGROUND_DARK_RGB
 
-        return (0.90, 0.90, 0.91)
+        return BACKGROUND_LIGHT_RGB
 
     def canvas_foreground_rgba(self, alpha):
 

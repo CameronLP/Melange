@@ -337,6 +337,9 @@ class ProjectMView(Gtk.GLArea):
         self.on_colors = None
         self.color_sample = None         # (framebuffer, texture, 32, 32)
         self.last_color_sample = 0.0
+        # How often the frame is sampled for "Main Visualizer" colors,
+        # in seconds. Set from the main window's Color Sampling Rate.
+        self.color_sample_interval = 0.15
         self.frozen = None               # (framebuffer, texture, width, height)
 
         self.set_required_version(3, 3)
@@ -518,7 +521,7 @@ class ProjectMView(Gtk.GLArea):
 
         if self.on_colors is not None:
             now = time.monotonic()
-            if now - self.last_color_sample >= 0.5:
+            if now - self.last_color_sample >= self.color_sample_interval:
                 self.last_color_sample = now
                 self.sample_colors(framebuffer.value, width, height)
 

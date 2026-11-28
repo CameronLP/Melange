@@ -659,6 +659,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.current_sink = None
         self.pinned_sink = None
         self.pactl_event_timer = None
+        self._closing = False
         self.preset_locked = False
         self.paused = False
         self.main_visualizer_on = True
@@ -2495,13 +2496,21 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.headerbar.add_css_class("attention-flash")
 
-        GLib.timeout_add(
+        # Cancel any prior pending removal so repeated flashes don't
+        # stack timeouts, and store the id so on_close_request can cancel
+        # it rather than letting it fire on a destroyed window.
+        previous = getattr(self, "_attention_flash_source", None)
+        if previous is not None:
+            GLib.source_remove(previous)
+
+        self._attention_flash_source = GLib.timeout_add(
             self.ATTENTION_FLASH_DURATION_MS,
             self.stop_attention_flash
         )
 
     def stop_attention_flash(self):
 
+        self._attention_flash_source = None
         self.headerbar.remove_css_class("attention-flash")
 
         return False
@@ -2638,6 +2647,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     def on_close_request(self, window):
 
+        # Mark closing so any already-queued idle callbacks (from the
+        # audio and pactl worker threads) bail instead of touching
+        # attributes that destroy_and_dispose will later clear.
+        self._closing = True
+
         self.save_settings()
 
         # Mirror windows have no purpose without this one driving them
@@ -2660,12 +2674,28 @@ class MelangeWindow(Adw.ApplicationWindow):
             "hide_timer", "opacity_fade_timer",
             "now_playing_scroll_timer", "now_playing_position_timer",
             "now_playing_auto_hide_timer", "now_playing_periodic_timer",
-            "now_playing_fade_timer", "settings_save_timer", "pactl_event_timer"
+            "now_playing_fade_timer", "settings_save_timer", "pactl_event_timer",
+            "_attention_flash_source"
         ):
             timer = getattr(self, timer_name, None)
             if timer is not None:
                 GLib.source_remove(timer)
                 setattr(self, timer_name, None)
+
+        # Disconnect the process-wide StyleManager handler so it can't
+        # call back into a destroyed window (and can't keep us alive).
+        style_handler = getattr(self, "_style_manager_handler", None)
+        if style_handler is not None:
+            Adw.StyleManager.get_default().disconnect(style_handler)
+            self._style_manager_handler = None
+
+        # Terminate the pactl subscribe child so its daemon thread exits.
+        pactl_process = getattr(self, "_pactl_process", None)
+        if pactl_process is not None:
+            try:
+                pactl_process.terminate()
+            except OSError:
+                pass
 
         # Stop ticking label animations.
         self.now_playing_artist_ticker.stop()
@@ -2710,7 +2740,12 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.remove_action(action_name)
 
         self.run_dispose()
+
+        # Keep the closing flag past the dict clear so any straggler
+        # idle callback still bails out instead of touching cleared attrs.
+        closing = self._closing
         self.__dict__.clear()
+        self._closing = closing
 
         return False
 
@@ -3720,8 +3755,12 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.now_playing_bg_source_row = bg_row
         self.now_playing_update_match_rows = update_rows
 
-        # System Theme follows light/dark as it changes.
-        Adw.StyleManager.get_default().connect(
+        # System Theme follows light/dark as it changes. The handler id is
+        # stored so on_close_request can disconnect it - the default
+        # StyleManager is a process-wide singleton that would otherwise
+        # keep this window alive (and call these methods on a destroyed
+        # window) after close.
+        self._style_manager_handler = Adw.StyleManager.get_default().connect(
             "notify::dark", lambda *args: (
                 self.apply_now_playing_text_style(),
                 self._redraw_system_background_aux_windows()
@@ -4149,6 +4188,14 @@ class MelangeWindow(Adw.ApplicationWindow):
                     if value is not None:
                         setter(value)
 
+        # Color Sampling Rate (visualizers section, not the preferences page).
+        interval = saved.get("color_sample_interval")
+        if isinstance(interval, (int, float)) and not isinstance(interval, bool):
+            self.color_sample_interval = float(interval)
+            row = getattr(self, "color_sample_interval_row", None)
+            if row is not None:
+                row.get_adjustment().set_value(self.color_sample_interval)
+
         # Propagate restored color sample interval to the visualizer.
         if self.projectm_view is not None:
             self.projectm_view.color_sample_interval = self.color_sample_interval
@@ -4166,6 +4213,8 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.universal_bg_dropdown.set_selected(saved["sync_mini_bg"])
         if "sync_mini_bg_plain" in saved and hasattr(self, "main_bg_plain_dropdown"):
             self.main_bg_plain_dropdown.set_selected(saved["sync_mini_bg_plain"])
+        if "sync_mini_bg_apply" in saved and hasattr(self, "bg_apply_row"):
+            self.bg_apply_row.set_active(bool(saved["sync_mini_bg_apply"]))
         self._update_main_bg_style_visibility()
 
         if "now_playing_art_override" in saved:
@@ -4231,6 +4280,8 @@ class MelangeWindow(Adw.ApplicationWindow):
             "maximized": self.is_maximized(),
             "sync_mini_bg": self.universal_bg_dropdown.get_selected() if hasattr(self, "universal_bg_dropdown") else 0,
             "sync_mini_bg_plain": self.main_bg_plain_dropdown.get_selected() if hasattr(self, "main_bg_plain_dropdown") else 0,
+            "sync_mini_bg_apply": self.bg_apply_row.get_active() if hasattr(self, "bg_apply_row") else False,
+            "color_sample_interval": self.color_sample_interval,
             "now_playing_art_override": self.now_playing_art_override_path,
         }
 
@@ -6744,6 +6795,9 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     def flush_pending_audio(self):
 
+        if getattr(self, "_closing", False):
+            return False
+
         with self.pending_audio_lock:
             data = bytes(self.pending_audio)
             self.pending_audio.clear()
@@ -6907,25 +6961,34 @@ class MelangeWindow(Adw.ApplicationWindow):
             stdout=subprocess.PIPE,
             text=True
         )
+        # Keep the handle so on_close_request can terminate it; otherwise
+        # this daemon thread (and the pactl child) would outlive the window.
+        self._pactl_process = process
 
-        for line in process.stdout:
+        try:
+            for line in process.stdout:
 
-            # "on server" covers default sink/source changes; "on sink"
-            # covers devices actually appearing/disappearing (e.g.
-            # headphones being switched off), but disconnecting a
-            # device fires a whole burst of these (card/sink/module
-            # events) within milliseconds of each other. on_pactl_event
-            # does several blocking `pactl`/subprocess calls, so running
-            # it once per event in that burst was stalling the main
-            # thread repeatedly right when a switch happens - hence
-            # debouncing to a single run per burst.
-            if "on server" in line or "on sink" in line:
+                # "on server" covers default sink/source changes; "on sink"
+                # covers devices actually appearing/disappearing (e.g.
+                # headphones being switched off), but disconnecting a
+                # device fires a whole burst of these (card/sink/module
+                # events) within milliseconds of each other. on_pactl_event
+                # does several blocking `pactl`/subprocess calls, so running
+                # it once per event in that burst was stalling the main
+                # thread repeatedly right when a switch happens - hence
+                # debouncing to a single run per burst.
+                if "on server" in line or "on sink" in line:
 
-                GLib.idle_add(
-                    self.schedule_pactl_event
-                )
+                    GLib.idle_add(
+                        self.schedule_pactl_event
+                    )
+        finally:
+            self._pactl_process = None
 
     def schedule_pactl_event(self):
+
+        if getattr(self, "_closing", False):
+            return False
 
         if self.pactl_event_timer:
 

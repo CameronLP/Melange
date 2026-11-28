@@ -52,6 +52,7 @@ class Setting:
     title: str                   # Row title (shown to user)
     subtitle: Optional[str] = None  # Optional subtitle/explanation
     visible_when: Optional[Callable[[Any], bool]] = None
+    depends_on: Optional[str] = None  # attr of the parent row (for indentation)
 
     def is_visible(self, window) -> bool:
         """Check if this setting should be shown in the current state."""
@@ -82,8 +83,12 @@ class Choice(Setting):
 
 @dataclass
 class Color(Setting):
-    """Color picker (Adw.ActionRow + Gtk.ColorDialogButton)."""
-    pass
+    """Color picker (Adw.ActionRow + Gtk.ColorDialogButton).
+
+    `index` targets one element of a list-valued attribute (e.g. the four
+    `pipes_band_colors`); otherwise the whole attribute is set.
+    """
+    index: Optional[int] = None
 
 
 @dataclass
@@ -135,7 +140,7 @@ def build_settings_page(window, descriptors: KindSettings):
     from gi.repository import Gtk, Adw
 
     page = Adw.PreferencesPage()
-    settings_rows = {}  # title -> Adw.ActionRow (for disclosure updates)
+    settings_rows = {}  # attr -> Adw.PreferencesRow (for disclosure updates)
 
     for item in descriptors:
         if isinstance(item, Group):
@@ -145,11 +150,8 @@ def build_settings_page(window, descriptors: KindSettings):
             group = Adw.PreferencesGroup(title=item.title)
             page.add(group)
 
-            for setting in item.all_settings():
-                row = _build_row(window, setting)
-                if row is not None:
-                    group.add(row)
-                    settings_rows[setting.title] = row
+            for row in _build_group_rows(window, item.all_settings(), settings_rows):
+                group.add(row)
 
         else:
             # Ungrouped setting — add to a default "Appearance" group
@@ -158,7 +160,7 @@ def build_settings_page(window, descriptors: KindSettings):
             row = _build_row(window, item)
             if row is not None:
                 group.add(row)
-                settings_rows[item.title] = row
+                settings_rows[item.attr] = row
 
     # Store reference on window for update_row_sensitivity
     window.settings_rows = settings_rows
@@ -178,24 +180,13 @@ def build_settings_page(window, descriptors: KindSettings):
     return page
 
 
-def _build_row(window, setting: Setting):
-    """Build Adw.ActionRow + suffix widget for a single Setting descriptor.
-
-    Uses GTK4/libadwaita 1.0-compatible widgets (not Adw.SwitchRow/etc.)
-    so it works with any libadwaita version >= 1.0.
-
-    All rows are built regardless of visibility so progressive disclosure
-    can show/hide them dynamically after the page is created.
-    """
+def _add_control(row, window, setting: Setting):
+    """Add the setting's control widget to `row` (an Adw.PreferencesRow)
+    and wire it to the window attribute."""
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Gtk, Adw
-
-    row = Adw.ActionRow(
-        title=setting.title,
-        subtitle=setting.subtitle or "",
-    )
 
     if isinstance(setting, Toggle):
         switch = Gtk.Switch()
@@ -259,16 +250,98 @@ def _build_row(window, setting: Setting):
 
     elif isinstance(setting, Color):
         button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-        button.set_rgba(getattr(window, setting.attr))
+        if setting.index is None:
+            button.set_rgba(getattr(window, setting.attr))
+        else:
+            button.set_rgba(getattr(window, setting.attr)[setting.index])
         button.set_valign(Gtk.Align.CENTER)
         row.add_suffix(button)
 
-        def _color_changed(widget, param, attr=setting.attr):
-            setattr(window, attr, widget.get_rgba())
+        def _color_changed(widget, param, attr=setting.attr, index=setting.index):
+            if index is None:
+                setattr(window, attr, widget.get_rgba())
+            else:
+                getattr(window, attr)[index] = widget.get_rgba()
 
         button.connect("notify::rgba", _color_changed)
 
+
+def _build_row(window, setting: Setting):
+    """Build a plain Adw.ActionRow for a setting (not a parent)."""
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw
+
+    row = Adw.ActionRow(title=setting.title, subtitle=setting.subtitle or "")
+    _add_control(row, window, setting)
     return row
+
+
+def _build_expander_row(window, setting: Setting, children):
+    """Build an Adw.ExpanderRow for a Toggle parent: the enable switch
+    toggles the feature and, via the expander, reveals its sub-settings."""
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GObject
+
+    expander = Adw.ExpanderRow(title=setting.title, subtitle=setting.subtitle or "")
+    expander.set_show_enable_switch(True)
+    expander.bind_property(
+        "enable-expansion", expander, "expanded",
+        GObject.BindingFlags.BIDIRECTIONAL,
+    )
+    expander.set_enable_expansion(getattr(window, setting.attr))
+
+    def _on_enable(exp, param, attr=setting.attr, on_change=setting.on_change):
+        enabled = exp.get_enable_expansion()
+        setattr(window, attr, enabled)
+        if on_change:
+            getattr(window, on_change, lambda: None)()
+        _on_value_changed(window)
+
+    expander.connect("notify::enable-expansion", _on_enable)
+
+    pairs = []
+    for child in children:
+        child_row = _build_row(window, child)
+        if child_row is not None:
+            expander.add_row(child_row)
+            pairs.append((child, child_row))
+
+    return expander, pairs
+
+
+def _build_group_rows(window, settings, settings_rows):
+    """Build a group's rows. A Toggle that other settings depend on
+    becomes an Adw.ExpanderRow (its enable switch reveals those
+    sub-settings); every other setting renders as a flat row."""
+    children_by_parent = {}
+    for setting in settings:
+        if setting.depends_on:
+            children_by_parent.setdefault(setting.depends_on, []).append(setting)
+
+    rows = []
+    rendered = set()
+    for setting in settings:
+        if setting.attr in rendered:
+            continue
+
+        children = children_by_parent.get(setting.attr)
+        if children and isinstance(setting, Toggle):
+            expander, pairs = _build_expander_row(window, setting, children)
+            settings_rows[setting.attr] = expander
+            for child, row in pairs:
+                settings_rows[child.attr] = row
+            rows.append(expander)
+            rendered.update(child.attr for child in children)
+        else:
+            row = _build_row(window, setting)
+            settings_rows[setting.attr] = row
+            rows.append(row)
+
+    return rows
 
 
 def _digits_for_step(step: float) -> int:
@@ -312,7 +385,7 @@ def update_row_sensitivity(window, descriptors: KindSettings):
                 if item.is_visible(window):
                     _walk_descriptors(item.items)
             elif isinstance(item, Setting):
-                row = rows.get(item.title)
+                row = rows.get(item.attr)
                 if row is not None:
                     row.set_visible(item.is_visible(window))
 

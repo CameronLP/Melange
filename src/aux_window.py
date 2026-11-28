@@ -862,7 +862,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # hold marker on VU Meter/Peak Meter/Spectrum, unchanged unless
         # the user opts into a fixed custom color instead.
         self.peak_hold_color_mode = "auto"
-        self.peak_hold_tint = "brighter"
+        # Peak Color default: reuse the meter's own segment color (the
+        # pre-migration "automatic" look) unless the user opts into a
+        # fixed white/custom/main color instead.
+        self.peak_hold_tint = "meter"
         self.peak_line_thickness = 1.0
         self.vu_led_thickness = 1.0
         self.spectrum_led_thickness = 1.0
@@ -971,7 +974,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.pipes_rotate_start = (self.pipes_azimuth, self.pipes_elevation)
         self.pipes_zoom = 1.0
         self.pipes_show_grid = False
-        self.pipes_style = "round"
         self.pipes_max_pipes = 4
         self.pipes_speed_scale = 1.0
         self.pipes_reactivity = 1.0
@@ -1294,9 +1296,11 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.peak_right = 0.0
         self.bar_levels = []
         self.spectrum_buffer = []
-        self.spectrogram_columns = []
-        self.terrain_rows = []
-        self.waterfall_rows = []
+        # Bounded deques (see __init__); .clear() keeps the maxlen cap
+        # rather than swapping in an unbounded plain list.
+        self.spectrogram_columns.clear()
+        self.terrain_rows.clear()
+        self.waterfall_rows.clear()
         self.vector_surface = None
         
         self.reset_to_current_controls()
@@ -1638,16 +1642,24 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if saved.get("peak_hold_color_custom") is True and "peak_hold_color_mode" not in saved:
             self.peak_hold_color_mode = "custom"
 
+        # Peak Hold was reworked to a single "Peak Color" choice; migrate
+        # the old two-control values so nothing stays stuck on a dead key.
+        old_mode = saved.get("peak_hold_color_mode")
+        if self.peak_hold_tint in ("brighter", "same", "dimmer"):
+            self.peak_hold_tint = {"custom": "custom", "main": "main"}.get(old_mode, "meter")
+        elif "peak_hold_tint" not in saved and old_mode in ("custom", "main"):
+            self.peak_hold_tint = old_mode
+
         # Background used to offer Match Theme / Black / Frosted too
-        # (Frosted was built on the main visualizer, so it maps there).
+        # (Black maps to the new explicit Dark option; Frosted was built
+        # on the main visualizer, so it maps there).
         if self.background_mode == "black":
-            self.background_mode = "custom"
-            self.background_color.parse("#000000")
+            self.background_mode = "dark"
         elif self.background_mode == "frosted":
             self.background_mode = "main"
         elif self.background_mode == "main-adaptive":
             self.background_mode = "main"
-        elif self.background_mode not in ("custom", "main", "system", "transparent"):
+        elif self.background_mode not in ("custom", "main", "system", "transparent", "light", "dark"):
             r, g, b = self.theme_background_rgb()
             self.background_mode = "custom"
             self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
@@ -2265,26 +2277,24 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def peak_hold_draw_color(self, fallback_alpha=1.0, base=None):
 
-        if self.peak_hold_color_mode == "custom":
+        # Single "Peak Color" choice (white / meter / custom / main).
+        # "meter" reuses the segment's own color passed in `base`;
+        # unknown legacy values (e.g. a saved "brighter"/"same"/
+        # "dimmer" from before the migration) degrade to "meter".
+        tint = self.peak_hold_tint
+
+        if tint == "custom":
             color = self.peak_hold_color
             return (color.red, color.green, color.blue, color.alpha)
 
-        if self.peak_hold_color_mode == "main":
+        if tint == "main":
             return (*palette_color("main", 1.0), fallback_alpha)
 
-        # auto mode — tint the base color based on user preference so
-        # the peak either pops, blends, or dims against its segment.
+        if tint == "white":
+            return (1.0, 1.0, 1.0, fallback_alpha)
+
         if base is not None:
-            tint = {"brighter": 1.45, "same": 1.0, "dimmer": 0.65}.get(
-                self.peak_hold_tint, 1.45
-            )
-            r, g, b = base
-            return (
-                min(1.0, r * tint),
-                min(1.0, g * tint),
-                min(1.0, b * tint),
-                fallback_alpha,
-            )
+            return (*base, fallback_alpha)
 
         return self.canvas_foreground_rgba(fallback_alpha)
 
@@ -2725,10 +2735,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             is_hold = hold_segment_index is not None and i == hold_segment_index
 
             if lit:
-                if self.peak_hold_tint == "brighter" and not is_hold:
-                    cr.set_source_rgba(color[0], color[1], color[2], 0.35)
-                else:
-                    cr.set_source_rgb(*color)
+                cr.set_source_rgb(*color)
             else:
                 cr.set_source_rgba(color[0], color[1], color[2], 0.12)
 
@@ -2882,9 +2889,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # Only draw the hold line when it's above the live level —
         # when they overlap in the same spot the hold indicator is
         # invisible and just leaves a ragged edge.
-        hold_frac = min(hold_frac, 1.0)
         level_frac = min(level_frac, 1.0)
-        show_hold = hold_frac > level_frac + 0.005
+        if hold_frac is not None:
+            hold_frac = min(hold_frac, 1.0)
+            show_hold = hold_frac > level_frac + 0.005
+        else:
+            show_hold = False
 
         filled_height = h * level_frac
 
@@ -3611,7 +3621,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 Gtk.TextDirection.NONE, 0
             )
 
-            icon_file = paintable.get_file()
+            icon_file = paintable.get_file() if paintable is not None else None
 
             if icon_file is not None and icon_file.get_path():
                 pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
@@ -4095,10 +4105,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 is_hold = hold_segment_index is not None and s == hold_segment_index
 
                 if lit:
-                    if self.peak_hold_tint == "brighter" and not is_hold:
-                        cr.set_source_rgba(color[0], color[1], color[2], 0.35)
-                    else:
-                        cr.set_source_rgb(*color)
+                    cr.set_source_rgb(*color)
                 else:
                     cr.set_source_rgba(color[0], color[1], color[2], 0.12)
 
