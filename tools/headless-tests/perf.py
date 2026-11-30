@@ -25,6 +25,7 @@ Gio.Resource.load("/app/share/melange/melange.gresource")._register()
 from melange.main import MelangeApplication
 from melange import aux_window as A
 from melange.aux_window import FFT_SIZE, spectrum_magnitudes
+from melange.mini_visualizer_base import update_main_visualizer_palette
 
 app = MelangeApplication(); app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
 
@@ -55,6 +56,18 @@ def make_signal(n):
 
 SIG = make_signal(120000)
 _pos = [0]
+
+# A "small copy of the main visualizer's frame" as sample_colors
+# produces: RGBA bytes at a reduced size, twice a second in the real
+# app while any aux window (or Now Playing matching) is open.
+PX_W, PX_H = 160, 90
+PIXELS = b"".join(
+    bytes((int(255 * (0.3 + 0.6 * abs(math.sin(i * 0.13 + j)))),
+           int(255 * (0.2 + 0.5 * abs(math.sin(i * 0.07 + j * 1.3)))),
+           int(255 * (0.1 + 0.7 * abs(math.sin(i * 0.31 - j * 0.9)))),
+           255))
+    for j in range(PX_H) for i in range(PX_W)
+)
 
 def audio_chunk():
     p = _pos[0] % len(SIG)
@@ -105,6 +118,36 @@ def bench_tick(aw, w, h, calls):
     for _ in range(calls):
         tick(); aw.on_draw(aw.drawing_area, cr, w, h)
     return (time.perf_counter() - t0) / calls * 1000
+
+def bench_match(aw, w, h, groups=12, per_group=15, prep=None):
+    """Steady state with Match on (color_sync=1, "main" palettes) and
+    the main visualizer's palette updating twice a second, as the real
+    app does while any aux window is open. Returns (ms for the first
+    frame after a palette update, ms for the frames between)."""
+    aw.color_sync = 1.0
+    for attr in ("spectrogram_palette", "terrain_palette", "waterfall_palette"):
+        if hasattr(aw, attr):
+            setattr(aw, attr, "main")
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(surf)
+    update_main_visualizer_palette(PIXELS)
+    for _ in range(per_group):  # warm up caches
+        if prep: prep(aw)
+        aw.on_draw(aw.drawing_area, cr, w, h)
+    first = steady = 0.0
+    for _ in range(groups):
+        update_main_visualizer_palette(PIXELS)  # 2 Hz in the real app
+        t0 = time.perf_counter()
+        if prep: prep(aw)
+        aw.on_draw(aw.drawing_area, cr, w, h)
+        first += time.perf_counter() - t0
+        t0 = time.perf_counter()
+        for _ in range(per_group - 1):
+            if prep: prep(aw)
+            aw.on_draw(aw.drawing_area, cr, w, h)
+        steady += time.perf_counter() - t0
+    n = groups * (per_group - 1)
+    return first / groups * 1000, steady / n * 1000
 
 def profile_draw(aw, w, h, frames, prep=None):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
@@ -190,7 +233,25 @@ def run():
                 print(f"PERF kind={kind:<12} tick+draw={t:.2f}ms", flush=True)
             else:
                 print(f"PERF kind={kind:<12} tick SKIPPED (no allocation)", flush=True)
+        aw.close(); del aw
 
+    # Match (color_sync=1) steady state: main palette updating 2x/s
+    t0 = time.perf_counter()
+    for _ in range(20):
+        update_main_visualizer_palette(PIXELS)
+    print(f"REF main_palette_update={(time.perf_counter() - t0) / 20 * 1000:.2f}ms per call"
+          " (window.py pays this twice a second while aux windows are open)", flush=True)
+    for kind in KINDS:
+        w, h = DEFAULT_SIZES[kind]
+        aw = A.AuxVisualizerWindow(win, kind)
+        feed(aw, 6)
+        first, steady = bench_match(aw, w, h, prep=None)
+        print(f"PERF kind={kind:<12} match-idle   palette-bump-frame={first:.2f}ms"
+              f" steady-frame={steady:.2f}ms", flush=True)
+        if kind in SPECTRAL:
+            first, steady = bench_match(aw, w, h, prep=force_new_row)
+            print(f"PERF kind={kind:<12} match-active palette-bump-frame={first:.2f}ms"
+                  f" steady-frame={steady:.2f}ms", flush=True)
         aw.close(); del aw
 
     heaviest = sorted(rows, key=lambda r: r["expens"] or r["cheap"], reverse=True)[:3]
