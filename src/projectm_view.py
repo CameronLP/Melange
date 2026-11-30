@@ -69,6 +69,16 @@ GL_TEXTURE_MIN_FILTER = 0x2801
 GL_TEXTURE_MAG_FILTER = 0x2800
 GL_LINEAR = 0x2601
 GL_COLOR_ATTACHMENT0 = 0x8CE0
+GL_BLEND = 0x0BE2
+GL_SRC_ALPHA = 0x0302
+GL_ONE_MINUS_SRC_ALPHA = 0x0303
+GL_ZERO = 0x0000
+GL_ONE = 0x0001
+GL_TRIANGLE_STRIP = 0x0005
+GL_VERTEX_SHADER = 0x8B31
+GL_FRAGMENT_SHADER = 0x8B30
+GL_COMPILE_STATUS = 0x8B81
+GL_LINK_STATUS = 0x8B82
 
 # Used as projectM's own preset duration while beat cuts are on: it then
 # never asks for a timed switch, only beat-triggered ones (Melange's
@@ -80,6 +90,27 @@ NEVER_SECONDS = 1.0e9
 MAX_PENDING_AUDIO_BYTES = 44100
 
 SMOOTH_TRANSITION_SECONDS = 2.0
+
+# Brightness: a fullscreen translucent black quad blended over each
+# finished frame, so presets that strobe too brightly can be toned
+# down. gl_VertexID supplies the corner positions, so no attribute
+# buffers are needed - just an empty vertex array object.
+BRIGHTNESS_VERTEX_SOURCE = """#version 330 core
+const vec2 corners[4] = vec2[4](
+    vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0)
+);
+void main() {
+    gl_Position = vec4(corners[gl_VertexID], 0.0, 1.0);
+}
+"""
+
+BRIGHTNESS_FRAGMENT_SOURCE = """#version 330 core
+uniform vec4 dim_color;
+out vec4 frag_color;
+void main() {
+    frag_color = dim_color;
+}
+"""
 
 _PresetSwitchRequestedCallback = ctypes.CFUNCTYPE(None, ctypes.c_bool, ctypes.c_void_p)
 
@@ -163,6 +194,48 @@ def _load_libraries():
         ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_int
     ]
     gl.glBlitFramebuffer.argtypes = [ctypes.c_int] * 8 + [ctypes.c_uint, ctypes.c_uint]
+
+    # Brightness pass (see apply_brightness): blending plus a tiny
+    # shader program that draws a fullscreen quad.
+    gl.glEnable.argtypes = [ctypes.c_uint]
+    gl.glDisable.argtypes = [ctypes.c_uint]
+    gl.glIsEnabled.argtypes = [ctypes.c_uint]
+    gl.glIsEnabled.restype = ctypes.c_ubyte
+    gl.glBlendFuncSeparate.argtypes = [ctypes.c_uint] * 4
+    gl.glViewport.argtypes = [ctypes.c_int] * 4
+    gl.glGenVertexArrays.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint)]
+    gl.glDeleteVertexArrays.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint)]
+    gl.glBindVertexArray.argtypes = [ctypes.c_uint]
+    gl.glCreateShader.argtypes = [ctypes.c_uint]
+    gl.glCreateShader.restype = ctypes.c_uint
+    gl.glShaderSource.argtypes = [
+        ctypes.c_uint, ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_int)
+    ]
+    gl.glCompileShader.argtypes = [ctypes.c_uint]
+    gl.glGetShaderiv.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_int)]
+    gl.glGetShaderInfoLog.argtypes = [
+        ctypes.c_uint, ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t), ctypes.c_char_p
+    ]
+    gl.glDeleteShader.argtypes = [ctypes.c_uint]
+    gl.glCreateProgram.argtypes = []
+    gl.glCreateProgram.restype = ctypes.c_uint
+    gl.glAttachShader.argtypes = [ctypes.c_uint, ctypes.c_uint]
+    gl.glLinkProgram.argtypes = [ctypes.c_uint]
+    gl.glGetProgramiv.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_int)]
+    gl.glGetProgramInfoLog.argtypes = [
+        ctypes.c_uint, ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t), ctypes.c_char_p
+    ]
+    gl.glDeleteProgram.argtypes = [ctypes.c_uint]
+    gl.glUseProgram.argtypes = [ctypes.c_uint]
+    gl.glGetUniformLocation.argtypes = [ctypes.c_uint, ctypes.c_char_p]
+    gl.glGetUniformLocation.restype = ctypes.c_int
+    gl.glUniform4f.argtypes = [
+        ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float
+    ]
+    gl.glDrawArrays.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_int]
 
     _lib, _gl = lib, gl
 
@@ -321,6 +394,12 @@ class ProjectMView(Gtk.GLArea):
         self.beat_threshold = 2.0
         self.beat_min_seconds = 10.0
 
+        # Brightness: 1.0 = full. Below that, a translucent black
+        # quad is blended over every finished frame (apply_brightness)
+        # to tone down presets that flash too brightly.
+        self.brightness = 1.0
+        self.brightness_program = None  # (program, uniform, vao) | False once
+
         self.last_frame_time = None
         self.offscreen = None            # (framebuffer, texture, width, height)
 
@@ -401,6 +480,7 @@ class ProjectMView(Gtk.GLArea):
         self.free_offscreen()
         self.frozen = self.free_buffer(self.frozen)
         self.color_sample = self.free_buffer(self.color_sample)
+        self.brightness_program = self.free_brightness_program(self.brightness_program)
 
         if self.handle:
             _lib.projectm_destroy(self.handle)
@@ -519,6 +599,9 @@ class ProjectMView(Gtk.GLArea):
             self.freeze_pending = False
             self.store_frozen_frame(framebuffer.value, width, height)
 
+        if self.brightness < 1.0:
+            self.apply_brightness(framebuffer.value, width, height)
+
         if self.on_colors is not None:
             now = time.monotonic()
             if now - self.last_color_sample >= self.color_sample_interval:
@@ -595,6 +678,119 @@ class ProjectMView(Gtk.GLArea):
             GL_COLOR_BUFFER_BIT, GL_LINEAR
         )
         _gl.glBindFramebuffer(GL_FRAMEBUFFER, target.value)
+
+        if self.brightness < 1.0:
+            self.apply_brightness(target.value, width, height)
+
+    # --- brightness -----------------------------------------------------
+
+    def apply_brightness(self, framebuffer, width, height):
+        """Blend a translucent black quad over the frame: the
+        Brightness setting, for presets that flash too brightly."""
+
+        if self.brightness_program is None:
+            self.brightness_program = self.build_brightness_program()
+
+        if self.brightness_program is False:
+            return
+
+        program, location, vao = self.brightness_program
+        blending = _gl.glIsEnabled(GL_BLEND)
+
+        _gl.glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
+        _gl.glViewport(0, 0, width, height)
+        _gl.glBindVertexArray(vao)
+        _gl.glUseProgram(program)
+        _gl.glUniform4f(location, 0.0, 0.0, 0.0, 1.0 - self.brightness)
+        _gl.glEnable(GL_BLEND)
+
+        # The alpha channel has to stay 1 - the same opaque-forcing
+        # reason as the glClear pass in on_render.
+        _gl.glBlendFuncSeparate(
+            GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE
+        )
+        _gl.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+
+        # Leave GL the way projectM expects to find it.
+        _gl.glUseProgram(0)
+        if not blending:
+            _gl.glDisable(GL_BLEND)
+
+    def build_brightness_program(self):
+        """(program, dim_color uniform location, vertex array), or
+        False if the shaders fail - Brightness then does nothing
+        rather than breaking rendering."""
+
+        def compile_shader(kind, source):
+            shader = _gl.glCreateShader(kind)
+            text = ctypes.c_char_p(source.encode())
+            length = ctypes.c_int(len(text.value))
+            _gl.glShaderSource(shader, 1, ctypes.byref(text), ctypes.byref(length))
+            _gl.glCompileShader(shader)
+
+            ok = ctypes.c_int(0)
+            _gl.glGetShaderiv(shader, GL_COMPILE_STATUS, ctypes.byref(ok))
+
+            if not ok.value:
+                print("projectM: brightness shader:", self.shader_log(shader))
+                _gl.glDeleteShader(shader)
+                return 0
+
+            return shader
+
+        vertex = compile_shader(GL_VERTEX_SHADER, BRIGHTNESS_VERTEX_SOURCE)
+
+        if not vertex:
+            return False
+
+        fragment = compile_shader(GL_FRAGMENT_SHADER, BRIGHTNESS_FRAGMENT_SOURCE)
+
+        if not fragment:
+            _gl.glDeleteShader(vertex)
+            return False
+
+        program = _gl.glCreateProgram()
+        _gl.glAttachShader(program, vertex)
+        _gl.glAttachShader(program, fragment)
+        _gl.glLinkProgram(program)
+        _gl.glDeleteShader(vertex)
+        _gl.glDeleteShader(fragment)
+
+        ok = ctypes.c_int(0)
+        _gl.glGetProgramiv(program, GL_LINK_STATUS, ctypes.byref(ok))
+
+        if not ok.value:
+            print("projectM: brightness program:", self.shader_log(program, linked=True))
+            _gl.glDeleteProgram(program)
+            return False
+
+        vao = ctypes.c_uint(0)
+        _gl.glGenVertexArrays(1, ctypes.byref(vao))
+
+        return (program, _gl.glGetUniformLocation(program, b"dim_color"), vao.value)
+
+    @staticmethod
+    def shader_log(shader, linked=False):
+        """The info log of a shader (or a linked program)."""
+
+        length = ctypes.c_size_t(0)
+        get_log = (
+            _gl.glGetProgramInfoLog if linked else _gl.glGetShaderInfoLog
+        )
+        get_log(shader, 0, ctypes.byref(length), None)
+        log = ctypes.create_string_buffer(max(length.value, 1))
+        get_log(shader, length.value, None, log)
+
+        return log.value.decode(errors="replace")
+
+    def free_brightness_program(self, resources):
+
+        if resources:
+            program, _, vao = resources
+            _gl.glDeleteProgram(program)
+            _gl.glDeleteVertexArrays(1, ctypes.byref(ctypes.c_uint(vao)))
+
+        return None
 
     def render_projectm_into(self, framebuffer):
 
@@ -707,6 +903,13 @@ class ProjectMView(Gtk.GLArea):
 
         self.render_scale = max(0.1, float(scale))
         self.apply_settings()
+        self.queue_render()
+
+    def set_brightness(self, brightness):
+
+        # Dimming happens in on_render (see apply_brightness), so all
+        # this needs to do is store the value and ask for a frame.
+        self.brightness = min(1.0, max(0.05, float(brightness)))
         self.queue_render()
 
     def set_beat_cuts(self, enabled=None, threshold=None, min_seconds=None):

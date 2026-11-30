@@ -4008,6 +4008,24 @@ class MelangeWindow(Adw.ApplicationWindow):
             store_as="render_scale_scale"
         )
 
+    def build_brightness_control(self):
+
+        def format_brightness(value):
+            return "Full" if value >= 1.0 else f"{int(round(value * 100))}%"
+
+        # Tones the visualizer down when presets flash too brightly:
+        # a translucent black quad is blended over each frame on the
+        # GPU, so it dims toward black instead of the window
+        # background, and mirror windows get it for free (they paint
+        # this same GLArea).
+        return self.build_slider_row(
+            "Brightness",
+            0.25, 1.0, 0.05, 1.0,
+            format_brightness,
+            lambda value: self.projectm_view and self.projectm_view.set_brightness(value),
+            store_as="brightness_scale"
+        )
+
     # Beat-Driven Cycle uses projectM's own beat detection ("hard cuts"):
     # a preset change when the volume jumps by more than Beat Threshold,
     # at most once per Minimum Time Between Cuts.
@@ -4504,6 +4522,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         rendering_group.add(self.build_mesh_size_control())
         rendering_group.add(self.build_framerate_control())
         rendering_group.add(self.build_render_scale_control())
+        rendering_group.add(self.build_brightness_control())
 
         # What drives and draws the visuals - Audio and Rendering used to
         # be two separate, very short pages.
@@ -4568,6 +4587,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             ("mesh_size", *scale_field(self.mesh_size_scale)),
             ("framerate", *scale_field(self.framerate_scale)),
             ("render_scale", *scale_field(self.render_scale_scale)),
+            ("brightness", *scale_field(self.brightness_scale)),
             # Beat settings use new keys: the old Butterchurn beat
             # detector's values (a 1.1-3.0 multiplier, a cooldown) don't
             # mean the same thing for projectM's beat cuts. Keys from
