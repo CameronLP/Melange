@@ -111,5 +111,46 @@ Stacking multiplies: rainbow scope + rotating waterfall + 64-bar spectrum ≈
 - [x] Branch `perf/miniviz-cpu` created from `fix/migration-cleanup`
 - [x] Harness committed (`perf.py`, commits 1f6d89b, 8021671)
 - [x] Baseline measured (numbers above)
-- [ ] Fixes 1–6
-- [ ] Verification + TODO.md update
+- [x] Fixes 1–6 (commit 964abeb, plus key-arithmetic inlining c06b4bc)
+- [x] Verification + TODO.md update
+
+## Results (measured 2026-12-01, after commits 964abeb + c06b4bc)
+
+Post-fix numbers come from a machine running ~10-15% slower than
+baseline day (REF numbers confirm), so real gains are slightly better
+than the raw deltas.
+
+| Case | Before | After |
+|---|---|---|
+| Oscilloscope, Rainbow + 2048-pt Time Base | 15.6–19.8 ms (~59% core) | **6.4 ms (~19%)** |
+| X-Y Scope, rainbow | 6.6 ms | **3.6 ms** |
+| Vector Scope, rainbow | 5.3 ms | **3.5–4.6 ms** (run-to-run noise; profile structure identical) |
+| Spectrum, rainbow | 5.3 ms | **3.9 ms** |
+| Spectrum, LED | 3.8 ms | **3.2 ms** |
+| Spectrum, 64 bars | 8.0 ms | **5.6 ms** |
+| Spectrum, default | 3.7 ms | **3.4 ms** |
+| `push_audio` per chunk per window | 0.03–0.10 ms | **0.002–0.009 ms** (mono shared, deque buffer) |
+| Match idle palette-bump frame, Terrain | 1.9 ms (forced re-render) | **0.7–0.9 ms** (colors-stale, throttled) |
+| Match idle palette-bump frame, Waterfall | 2.4 ms | **1.0 ms** |
+| Shared FFT while only meters/scopes open | ~9% of a core, always | **0** (gated on a spectral window with neutral gain) |
+| `update_main_visualizer_palette` on a static main viz | bumps version every call | **no-op** (< 1/255 gate) |
+
+Render correctness: `tools/headless-tests/drawfuzz.py` — 51/51 cases
+pass (every kind at extreme settings incl. all new code paths:
+run-merged rainbow smooth/straight/vertical/2048-pt, LED lengthwise
+rainbow at 64 bars, matched+reversed+main across all 11 kinds,
+degenerate 2x2 and 120x80 sizes).
+
+### Verification notes
+
+- `auxfuzz.py` could not be used: it is **stale against the current
+  settings UI** (drives `settings_split` / `settings_button.set_active`,
+  removed by the settings-dialog migration, commit 723c0c4) and dies
+  silently on its first kind (its excepthook appends but never prints
+  before the callback chain is killed). Broken before this branch;
+  needs a rewrite for the dialog UI (logged in TODO.md).
+- `perf.py` gained `match-fastpoll(0.05s)` rows and now feeds windows
+  the way `window.py` does (shared mono, `push_audio(l, r, None, mono)`).
+- Flatpak runs of the headless tests can leave a stray instance holding
+  the output pipe open - the command looks hung after the test already
+  finished. `flatpak ps` / `flatpak kill com.cameronlp.Melange` clears it.

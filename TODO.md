@@ -1623,19 +1623,45 @@
       playlist references presets this install doesn't have (bundled
       pack differences, or a preset that was only ever a locally-
       loaded file elsewhere) - not attempted here.
-- [ ] Mini Visualizer efficiency - originally reported just about
-      Spectrogram ("make spectrogram more efficient, it causes lag"),
-      broadened on request to the mini visualizers generally ("make
-      the miniviz graphics more efficient, they cause lag"). Not yet
-      investigated for any of them - no profiling done, nothing
-      confirmed as the actual cause. Likely candidates given how every
-      aux window's audio path works: each window running its own
-      independent FFT per draw (see the "share FFT" idea already
-      logged above - real duplicated work across every currently-open
-      window, not just Spectrogram) and/or per-kind bookkeeping like
-      update_spectrogram_columns' column history. Needs picking one
-      concrete case to profile first (which window(s), what the actual
-      per-frame cost is) rather than guessing at a fix blind.
+- [x] **Done 2026-12-01 (branch `perf/miniviz-cpu`):** Mini Visualizer
+      efficiency - originally reported just about Spectrogram ("make
+      spectrogram more efficient, it causes lag"), broadened on request
+      to the mini visualizers generally ("make the miniviz graphics
+      more efficient, they cause lag"). Profiled first with the new
+      `tools/headless-tests/perf.py` headless harness (per-kind
+      push/draw/tick costs, suspect settings variants, Match mode with
+      palette updates, cProfile attribution) - baseline, findings and
+      the prioritized fix list live in
+      `docs/mini-viz-cpu-efficiency.md`. The confirmed "when" it burns
+      CPU: rainbow modes' one-stroke-per-point drawing (worst:
+      Oscilloscope Rainbow + 2048-pt Time Base, 15.6-19.8 ms/frame ≈
+      59% of a core), Match + a fast Color Sampling Rate re-rendering
+      the whole 3D surface on every palette update (Waterfall at the
+      0.05 s setting ≈ 38% of a core), and window.py's shared FFT
+      computed per chunk (~9% of a core) whenever *any* aux window is
+      open even when nothing uses it. Fixes, all measured before/after
+      in the doc: run-merged rainbow strokes (Oscilloscope 15.6 →
+      6.4 ms, X-Y/Vector/Spectrum rainbow ~2x), colors-once-per-frame
+      for Spectrum LED, the shared FFT gated to spectral windows with
+      neutral gain, Match palette updates throttled to the 3D row
+      cadence instead of forcing immediate re-renders, a no-op gate
+      for static-scene palette updates, and push_audio reusing the
+      forwarder's mono mix (no per-window re-mix or FFT_SIZE list
+      copy; per-chunk bookkeeping 15x cheaper). Verified with the new
+      `tools/headless-tests/drawfuzz.py` (51/51: every kind at extreme
+      settings through the new code paths) and a full re-profile;
+      headless `auxfuzz.py` could not run - see the new TODO below.
+- [ ] auxfuzz.py (and toggle.py's settings-button checks) are stale
+      against the current settings UI - they drive the old settings
+      *sidebar* API (`settings_split`, `settings_button.set_active`,
+      both removed by the settings-dialog migration in 723c0c4) and
+      auxfuzz dies silently on its first kind: its excepthook appends
+      the exception to a list but the killed timeout callback chain
+      means the final dump never prints, so it presents as a hang
+      ("START vu" forever). Discovered while verifying the mini-viz
+      perf work; drawfuzz.py covers the draw paths until this is
+      rewritten for the dialog UI (settings_button is now a plain
+      Gtk.Button whose click opens an Adw.Dialog).
 - [x] Peak Hold Color - requested ("customize peak hold color too").
       New shared setting (peak_hold_color_custom/peak_hold_color,
       alongside the existing shared peak_hold_seconds/
