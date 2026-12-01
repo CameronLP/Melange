@@ -305,16 +305,44 @@ def update_main_visualizer_palette(pixels):
     else:
         dominant = stops[3]
 
-    old = MAIN_DOMINANT[0]
-    MAIN_DOMINANT[0] = tuple(old[c] + (dominant[c] - old[c]) * 0.25 for c in range(3))
+    # Eased candidates, committed only if they actually moved: with the
+    # main visualizer paused or on a static preset, every sample used
+    # to ease toward the same values and still bump
+    # MAIN_PALETTE_VERSION - invalidating every matched window's LUT
+    # and 3D surface caches for nothing. A sub-1/255-per-channel change
+    # is invisible by construction, so it's skipped entirely. On live
+    # content the eased palette inches along with almost every sample,
+    # so this gate rarely fires - the 3D kinds' render cadence
+    # (terrain/waterfall_colors_stale) is what bounds that case (see
+    # docs/mini-viz-cpu-efficiency.md).
+    old_dominant = MAIN_DOMINANT[0]
+    new_dominant = tuple(
+        old_dominant[c] + (dominant[c] - old_dominant[c]) * 0.25 for c in range(3)
+    )
 
     current = PALETTE_STOPS["main"]
-    PALETTE_STOPS["main"] = [
+    new_stops = [
         tuple(old[c] + (new[c] - old[c]) * 0.25 for c in range(3))
         for old, new in zip(current, stops)
     ]
-    _PALETTE_LUTS.pop("main", None)
-    MAIN_PALETTE_VERSION[0] += 1
+
+    visible = 1.0 / 255.0
+
+    if (
+        any(
+            abs(a - b) >= visible
+            for stop_old, stop_new in zip(current, new_stops)
+            for a, b in zip(stop_old, stop_new)
+        )
+        or any(
+            abs(a - b) >= visible
+            for a, b in zip(old_dominant, new_dominant)
+        )
+    ):
+        MAIN_DOMINANT[0] = new_dominant
+        PALETTE_STOPS["main"] = new_stops
+        _PALETTE_LUTS.pop("main", None)
+        MAIN_PALETTE_VERSION[0] += 1
 
 
 def _palette_lut(name):

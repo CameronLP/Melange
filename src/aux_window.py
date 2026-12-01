@@ -279,6 +279,38 @@ VU_GAIN = 1.8
 # imperceptible for a passive visualizer, unlike the main audio path).
 FFT_SIZE = 2048
 
+# Rainbow/per-point-colored traces quantize the per-point palette level
+# down to this many steps and stroke each same-color *run* as one path,
+# instead of one stroke() per point - 2048 per frame on Oscilloscope
+# with Time Base maxed, which profiled at 15-20ms/frame (see
+# docs/mini-viz-cpu-efficiency.md), nearly all of it per-segment
+# stroke() overhead. 64 steps across the level range is finer than the
+# banding a moving trace can show; the palette LUTs are 256-1024
+# steps, so runs still read as a smooth gradient. Oscilloscope's
+# "vertical" gradient direction (color by amplitude, not position)
+# can change bucket between adjacent points, degrading runs back to
+# single segments - the same cost as before the change, never worse.
+RAINBOW_RUN_STEPS = 64
+
+
+def rainbow_run_key(level):
+    """0..1 level -> quantized run bucket (0..RAINBOW_RUN_STEPS)."""
+
+    return min(RAINBOW_RUN_STEPS, int(max(0.0, min(1.0, level)) * RAINBOW_RUN_STEPS))
+
+
+def rainbow_run_level(key):
+    """Run bucket -> the representative level its color is drawn at."""
+
+    return min(1.0, key / RAINBOW_RUN_STEPS)
+
+
+# The kinds whose drawing reads the spectrum FFT (see push_audio and
+# window.py's forward_audio_to_aux_windows - the shared mono mix/FFT is
+# only maintained while at least one of these is open with neutral
+# gain).
+SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
+
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
 # neighboring bins that a hard-edged buffer would otherwise cause).
@@ -877,7 +909,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # window.py's on_audio_sample), not necessarily FFT_SIZE, so
         # this keeps the most recent FFT_SIZE samples across calls
         # rather than requiring one chunk to be exactly that long.
-        self.spectrum_buffer = []
+        # A deque(maxlen=...) rather than a re-sliced list: extend()
+        # drops the oldest on its own, no 2048-element copy per chunk
+        # per window (see docs/mini-viz-cpu-efficiency.md).
+        self.spectrum_buffer = deque(maxlen=FFT_SIZE)
 
         # Spectrogram-only: one entry per column already drawn (each a
         # list of per-bar levels), oldest first - newest column is
@@ -909,6 +944,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.terrain_rotate_start = (self.terrain_azimuth, self.terrain_elevation)
         self.terrain_surface = None
         self.terrain_dirty = True
+        # Color-only changes (a Match palette update) don't force an
+        # immediate full re-render: they mark the colors stale, and
+        # draw_terrain picks them up no more often than the row
+        # cadence (TERRAIN_FRAME_INTERVAL) - see apply_effective_colors
+        # and docs/mini-viz-cpu-efficiency.md.
+        self.terrain_colors_stale = False
+        self.terrain_render_time = 0.0
         self.terrain_zoom = 1.0
         self.terrain_show_axes = False
 
@@ -941,6 +983,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         )
         self.waterfall_surface = None
         self.waterfall_dirty = True
+        # Same color-stale throttle as Terrain above (Match palette
+        # updates re-render at most once per WATERFALL_FRAME_INTERVAL).
+        self.waterfall_colors_stale = False
+        self.waterfall_render_time = 0.0
         self.waterfall_color_lo = Gdk.RGBA()
         self.waterfall_color_lo.parse("#000000")
         self.waterfall_color_hi = Gdk.RGBA()
@@ -1295,7 +1341,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.peak_left = 0.0
         self.peak_right = 0.0
         self.bar_levels = []
-        self.spectrum_buffer = []
+        self.spectrum_buffer = deque(maxlen=FFT_SIZE)
         # Bounded deques (see __init__); .clear() keeps the maxlen cap
         # rather than swapping in an unbounded plain list.
         self.spectrogram_columns.clear()
@@ -2299,22 +2345,29 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         return self.canvas_foreground_rgba(fallback_alpha)
 
 
-    def push_audio(self, left, right, shared_magnitudes=None):
+    def push_audio(self, left, right, shared_magnitudes=None, mono=None):
 
         if self.gain != 1.0:
             gain = self.gain
             left = [sample * gain for sample in left]
             right = [sample * gain for sample in right]
+            # The forwarder's pre-mixed mono was computed from the
+            # *un-gained* signal - not valid for this window any more.
+            mono = None
 
         self.left = left
         self.right = right
 
-        if self.kind in ("spectrum", "spectrogram", "terrain", "waterfall", "pipes"):
+        if self.kind in SPECTRAL_AUX_KINDS:
 
-            mono = [(l + r) / 2.0 for l, r in zip(left, right)]
-
-            self.spectrum_buffer.extend(mono)
-            self.spectrum_buffer = self.spectrum_buffer[-FFT_SIZE:]
+            # Reuse the forwarder's mono mix (window.py already built
+            # it for the shared FFT) instead of re-mixing L/R per
+            # window per chunk; the private buffer remains the
+            # fallback for gain != 1.0, where the mix differs.
+            self.spectrum_buffer.extend(
+                mono if mono is not None
+                else [(l + r) / 2.0 for l, r in zip(left, right)]
+            )
 
             # When the forwarder already computed magnitudes and our
             # gain hasn't altered the signal, we can reuse them.
@@ -2394,10 +2447,20 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         signature = tuple(signatures)
 
-        # 3D surfaces are cached - re-render only when the colors change.
+        # 3D surfaces are cached - a *color* change alone doesn't
+        # force an immediate full re-render any more. It marks the
+        # colors stale instead; draw_terrain/draw_waterfall re-render
+        # on their own row cadence (every TERRAIN/WATERFALL_FRAME_
+        # INTERVAL) and pick the new colors up there, at most. Match
+        # plus a fast Color Sampling Rate used to re-render the whole
+        # surface on every palette update - up to 20x/s at the 0.05s
+        # setting, ~38% of a core on Waterfall (see
+        # docs/mini-viz-cpu-efficiency.md). Geometry-changing dirty
+        # flags (new row, rotation, zoom, resize) still render
+        # straight away via terrain_dirty/waterfall_dirty.
         if signature != self.color_signature:
-            self.terrain_dirty = True
-            self.waterfall_dirty = True
+            self.terrain_colors_stale = True
+            self.waterfall_colors_stale = True
 
         self.color_signature = signature
 
@@ -3044,15 +3107,23 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             c1, c2 = self.catmull_rom_control_points(p0, p1, p2, p3)
             cr.curve_to(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1])
 
-    # Same smooth curve, but each segment gets its own color/stroke()
-    # call - for the "rainbow comet trail" color mode, which needs a
-    # color that changes along the trace's length.
+    # Same smooth curve with a color that changes along the trace's
+    # length - for the "rainbow comet trail" color mode. Same-color
+    # runs (the per-point level quantized to RAINBOW_RUN_STEPS
+    # buckets) are stroked as one path instead of one stroke() per
+    # segment: the curve geometry is built from exactly the same
+    # control points as the per-segment version, so the trace shape is
+    # identical - only the color switches at run boundaries.
     def stroke_smooth_path_rainbow(self, cr, points, opacity):
 
         n = len(points)
 
         if n < 2:
             return
+
+        run_key = rainbow_run_key(0.0)
+        cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
+        cr.move_to(*points[0])
 
         for i in range(n - 1):
 
@@ -3061,8 +3132,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             p2 = points[i + 1]
             p3 = points[i + 2] if i + 2 < n else points[i + 1]
 
-            cr.set_source_rgba(*self.mode_color(i / max(1, n - 2)), opacity)
-            cr.move_to(*p1)
+            key = rainbow_run_key(i / max(1, n - 2))
+
+            if key != run_key:
+                cr.stroke()
+                cr.set_source_rgba(*self.mode_color(rainbow_run_level(key)), opacity)
+                cr.move_to(*p1)
+                run_key = key
 
             if n == 2:
                 cr.line_to(*p2)
@@ -3070,7 +3146,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 c1, c2 = self.catmull_rom_control_points(p0, p1, p2, p3)
                 cr.curve_to(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1])
 
-            cr.stroke()
+        cr.stroke()
 
     # The original plain polyline, kept as an option (Curved Lines
     # toggle) rather than replacing it outright.
@@ -3091,12 +3167,27 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if n < 2:
             return
 
+        # Same run-merging as stroke_smooth_path_rainbow: consecutive
+        # points whose quantized level lands in the same bucket share
+        # one stroke; each run starts at the previous run's last point
+        # so the polyline stays gapless.
+        run_key = rainbow_run_key(0.0)
+        cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
+        cr.move_to(*points[0])
+
         for i in range(1, n):
 
-            cr.set_source_rgba(*self.mode_color(i / max(1, n - 1)), opacity)
-            cr.move_to(*points[i - 1])
+            key = rainbow_run_key(i / max(1, n - 1))
+
+            if key != run_key:
+                cr.stroke()
+                cr.set_source_rgba(*self.mode_color(rainbow_run_level(key)), opacity)
+                cr.move_to(*points[i - 1])
+                run_key = key
+
             cr.line_to(*points[i])
-            cr.stroke()
+
+        cr.stroke()
 
     def draw_xy_scope(self, cr, width, height):
 
@@ -3239,27 +3330,49 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if self.color_mode not in ("solid", "classic"):
 
+            # Run-merged rainbow trace (see RAINBOW_RUN_STEPS): same
+            # geometry as the per-point version - each run starts at
+            # the previous run's last point - but one stroke per
+            # same-color run instead of one per point.
             prev_px, prev_py = None, None
+            run_key = None
 
             for i in range(count):
 
                 px = x + (i / (count - 1)) * w
                 py = y + h / 2 - samples[start + i] * (h / 2 * 0.9)
 
-                if prev_px is not None:
-                    if self.scope_gradient_direction == "vertical":
-                        # Color by amplitude deviation from centre (0 = zero
-                        # crossing, 1 = positive or negative peak). Reverse
-                        # flips which end of the palette is at the centre.
-                        level = max(0.0, min(1.0, abs(samples[start + i])))
-                        cr.set_source_rgba(*self.mode_color(level), opacity)
-                    else:
-                        cr.set_source_rgba(*self.mode_color(i / (count - 1)), opacity)
+                if self.scope_gradient_direction == "vertical":
+                    # Color by amplitude deviation from centre (0 = zero
+                    # crossing, 1 = positive or negative peak). Reverse
+                    # flips which end of the palette is at the centre.
+                    level = max(0.0, min(1.0, abs(samples[start + i])))
+                else:
+                    level = i / (count - 1)
+
+                key = rainbow_run_key(level)
+
+                if prev_px is None:
+                    run_key = key
+                    cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), opacity
+                    )
+                    cr.move_to(px, py)
+                elif key != run_key:
+                    cr.stroke()
+                    run_key = key
+                    cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), opacity
+                    )
                     cr.move_to(prev_px, prev_py)
                     cr.line_to(px, py)
-                    cr.stroke()
+                else:
+                    cr.line_to(px, py)
 
                 prev_px, prev_py = px, py
+
+            if prev_px is not None:
+                cr.stroke()
 
         else:
 
@@ -3408,6 +3521,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # glance" meaning.
         half_dot = self.vector_dot_size / 2
         rainbow = self.color_mode not in ("solid", "classic")
+        run_key = None    # current rainbow run bucket (see the loop below)
 
         if not rainbow:
             trail_cr.set_source_rgba(
@@ -3427,23 +3541,35 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 # not position in the M/S plane - a moving rainbow
                 # cycling through the cloud over time, rather than a
                 # fixed color-by-location scheme that would fight the
-                # persistence trail's own sense of "recent."
-                trail_cr.set_source_rgba(
-                    *self.mode_color(i / max(1, count - 1)), 0.85
-                )
+                # persistence trail's own sense of "recent." The index
+                # only ever rises, so consecutive dots almost always
+                # quantize into the same RAINBOW_RUN_STEPS bucket and
+                # fill as one run (one fill() per run of dots instead
+                # of one per dot - the index-ordered sweep makes this
+                # the ideal run-merging case).
+                key = rainbow_run_key(i / max(1, count - 1))
+
+                if key != run_key:
+                    if run_key is not None:
+                        trail_cr.fill()
+                    trail_cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), 0.85
+                    )
+                    run_key = key
+
                 trail_cr.rectangle(
                     px - half_dot, py - half_dot,
                     self.vector_dot_size, self.vector_dot_size
                 )
-                trail_cr.fill()
             else:
                 trail_cr.rectangle(
                     px - half_dot, py - half_dot,
                     self.vector_dot_size, self.vector_dot_size
                 )
 
-        if not rainbow:
-            trail_cr.fill()
+        # Fill whatever the loop left on the path: the last rainbow run's
+        # dots, or the whole single-color cloud.
+        trail_cr.fill()
 
         cr.set_source_surface(self.vector_surface, 0, 0)
         cr.paint()
@@ -4075,6 +4201,27 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         rainbow = self.color_mode not in ("solid", "classic")
 
+        # Colors are computed once per frame, not once per (bar,
+        # segment): lengthwise gives every segment of a bar the same
+        # color (one per bar), and otherwise meter_color depends only
+        # on the segment's threshold, not the bar (one per segment).
+        # Per-segment calls profiled as ~674 color_mode/meter_color
+        # invocations per frame - the LED style's biggest Python cost
+        # (see docs/mini-viz-cpu-efficiency.md).
+        lengthwise = rainbow and self.spectrum_gradient_direction == "lengthwise"
+
+        if lengthwise:
+            bar_colors = [
+                self.mode_color(i / max(1, bar_count - 1))
+                for i in range(bar_count)
+            ]
+        else:
+            zones = (self.spectrum_yellow_zone, self.spectrum_red_zone)
+            seg_colors = [
+                self.meter_color((s + 1) / segments, zones)
+                for s in range(segments)
+            ]
+
         for i, level in enumerate(self.bar_levels):
 
             x = margin + i * (bar_width + gap)
@@ -4093,12 +4240,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 threshold = (s + 1) / segments
                 seg_y = margin + bar_height - (s + 1) * seg_height - s * seg_gap
 
-                if rainbow and self.spectrum_gradient_direction == "lengthwise":
-                    # One color per bar (based on its index), all
-                    # segments share it.
-                    color = self.mode_color(i / max(1, bar_count - 1))
+                if lengthwise:
+                    color = (
+                        bar_colors[i] if i < len(bar_colors)
+                        else self.mode_color(1.0)
+                    )
                 else:
-                    color = self.meter_color(threshold, (self.spectrum_yellow_zone, self.spectrum_red_zone))
+                    color = seg_colors[s]
 
                 lit = level >= threshold - 1.0 / segments
 
@@ -4508,6 +4656,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if not rows:
             self.terrain_dirty = False
+            self.terrain_colors_stale = False
             return
 
         row_count = len(rows)
@@ -4625,7 +4774,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
             cr.stroke()
 
+        # Any render picks up the current colors, stale or not.
         self.terrain_dirty = False
+        self.terrain_colors_stale = False
 
     def draw_3d_axes(
         self, cr, cx, cy, scale, azimuth, elevation, z_length, z_label
@@ -4678,12 +4829,22 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.update_terrain_rows()
 
+        # Color-only staleness re-renders no faster than the row
+        # cadence (see terrain_colors_stale); everything else renders
+        # immediately.
+        now = time.monotonic()
+
         if (
             self.terrain_dirty
             or self.terrain_surface is None
             or self.terrain_surface.get_width() != width
             or self.terrain_surface.get_height() != height
+            or (
+                self.terrain_colors_stale
+                and now - self.terrain_render_time >= TERRAIN_FRAME_INTERVAL
+            )
         ):
+            self.terrain_render_time = now
             self.render_terrain_surface(width, height)
 
         cr.set_source_surface(self.terrain_surface, 0, 0)
@@ -4736,6 +4897,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if len(rows) < 2:
             self.waterfall_dirty = False
+            self.waterfall_colors_stale = False
             return
 
         row_count = len(rows)
@@ -4868,7 +5030,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
 
+        # Any render picks up the current colors, stale or not.
         self.waterfall_dirty = False
+        self.waterfall_colors_stale = False
 
     def draw_waterfall(self, cr, width, height):
 
@@ -4876,12 +5040,20 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.update_waterfall_rows()
 
+        # Same color-stale cadence gate as draw_terrain above.
+        now = time.monotonic()
+
         if (
             self.waterfall_dirty
             or self.waterfall_surface is None
             or self.waterfall_surface.get_width() != width
             or self.waterfall_surface.get_height() != height
+            or (
+                self.waterfall_colors_stale
+                and now - self.waterfall_render_time >= WATERFALL_FRAME_INTERVAL
+            )
         ):
+            self.waterfall_render_time = now
             self.render_waterfall_surface(width, height)
 
         cr.set_source_surface(self.waterfall_surface, 0, 0)

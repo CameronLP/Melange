@@ -24,6 +24,7 @@ import threading
 import time
 import array
 import math
+from collections import deque
 from pathlib import Path
 
 gi.require_version("Gst", "1.0")
@@ -33,7 +34,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
-from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes
+from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS
 from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT
 from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
@@ -675,7 +676,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.playlists = self.load_playlists()
         self.mirror_windows = []
         self.aux_windows = {}
-        self.shared_spectrum_buffer = []
+        # Rolling FFT_SIZE mono buffer (deque: no per-chunk list copy -
+        # see forward_audio_to_aux_windows).
+        self.shared_spectrum_buffer = deque(maxlen=FFT_SIZE)
         self.shared_magnitudes = None
         self.current_preset_name = None
         self.current_playlist_name = None
@@ -2842,7 +2845,7 @@ class MelangeWindow(Adw.ApplicationWindow):
     def forward_audio_to_aux_windows(self, data):
 
         if not self.aux_windows:
-            self.shared_spectrum_buffer = []
+            self.shared_spectrum_buffer.clear()
             self.shared_magnitudes = None
             return False
 
@@ -2852,22 +2855,39 @@ class MelangeWindow(Adw.ApplicationWindow):
         left = [s / 32768.0 for s in samples[0::2]]
         right = [s / 32768.0 for s in samples[1::2]]
 
-        # Maintain a shared mono buffer and compute FFT magnitudes once.
-        # Each aux window keeps its own buffer as a fallback (for when
-        # per-window gain != 1.0), but when gain is neutral they can
-        # reuse this pre-computed result instead of redoing the same
-        # transform independently.
+        # Mixed once here, reused by every spectral window (instead
+        # of each re-mixing its own L/R per chunk - see push_audio).
         mono = [(l + r) / 2.0 for l, r in zip(left, right)]
-        self.shared_spectrum_buffer.extend(mono)
-        self.shared_spectrum_buffer = self.shared_spectrum_buffer[-FFT_SIZE:]
 
-        if len(self.shared_spectrum_buffer) == FFT_SIZE:
-            self.shared_magnitudes = spectrum_magnitudes(self.shared_spectrum_buffer)
+        # The shared mono buffer + 2048-point FFT are only worth
+        # maintaining while at least one open window can actually use
+        # them: a spectral kind with neutral gain (gain != 1.0 windows
+        # compute their own FFT from their own gained signal). Meter/
+        # scope-only setups used to pay the transform per chunk
+        # anyway - ~9% of a core of pure waste for a lone VU meter
+        # (see docs/mini-viz-cpu-efficiency.md).
+        shares_spectrum = any(
+            window.kind in SPECTRAL_AUX_KINDS and window.gain == 1.0
+            for window in self.aux_windows.values()
+        )
+
+        if shares_spectrum:
+
+            self.shared_spectrum_buffer.extend(mono)
+
+            if len(self.shared_spectrum_buffer) == FFT_SIZE:
+                self.shared_magnitudes = spectrum_magnitudes(self.shared_spectrum_buffer)
+            else:
+                self.shared_magnitudes = None
+
         else:
+            # Keep the "warm and fresh, or empty" invariant: a window
+            # that starts sharing later refills from live audio only.
+            self.shared_spectrum_buffer.clear()
             self.shared_magnitudes = None
 
         for aux_window in self.aux_windows.values():
-            aux_window.push_audio(left, right, self.shared_magnitudes)
+            aux_window.push_audio(left, right, self.shared_magnitudes, mono)
 
         return False
 

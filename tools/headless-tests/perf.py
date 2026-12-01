@@ -57,24 +57,32 @@ def make_signal(n):
 SIG = make_signal(120000)
 _pos = [0]
 
-# A "small copy of the main visualizer's frame" as sample_colors
+# "Small copies of the main visualizer's frame" as sample_colors
 # produces: RGBA bytes at a reduced size, twice a second in the real
-# app while any aux window (or Now Playing matching) is open.
+# app while any aux window (or Now Playing matching) is open. Four
+# slowly-drifting variants cycled by the Match bench - the real
+# visualizer's palette keeps moving, and the no-op gate in
+# update_main_visualizer_palette must not collapse the bench into
+# steady-state.
 PX_W, PX_H = 160, 90
-PIXELS = b"".join(
-    bytes((int(255 * (0.3 + 0.6 * abs(math.sin(i * 0.13 + j)))),
-           int(255 * (0.2 + 0.5 * abs(math.sin(i * 0.07 + j * 1.3)))),
-           int(255 * (0.1 + 0.7 * abs(math.sin(i * 0.31 - j * 0.9)))),
-           255))
-    for j in range(PX_H) for i in range(PX_W)
-)
+PIXELS = [
+    b"".join(
+        bytes((int(255 * (0.3 + 0.6 * abs(math.sin(i * 0.13 + j + k * 0.4)))),
+               int(255 * (0.2 + 0.5 * abs(math.sin(i * 0.07 + j * 1.3 + k * 0.3)))),
+               int(255 * (0.1 + 0.7 * abs(math.sin(i * 0.31 - j * 0.9 - k * 0.5)))),
+               255))
+        for j in range(PX_H) for i in range(PX_W)
+    )
+    for k in range(4)
+]
 
 def audio_chunk():
     p = _pos[0] % len(SIG)
     l = SIG[p:p + CHUNK] if p + CHUNK <= len(SIG) else (SIG[p:] + SIG[:CHUNK])[:CHUNK]
     r = [x * 0.92 for x in l]
+    mono = [(a + b) / 2.0 for a, b in zip(l, r)]
     _pos[0] += CHUNK
-    return l, r
+    return l, r, mono
 
 def feed(aw, n):
     for _ in range(n):
@@ -102,9 +110,10 @@ def bench_draw(aw, w, h, frames, prep=None, warm=12):
 
 def bench_push(aw, calls=200):
     feed(aw, 2)  # make sure buffers are full-size before timing
+    chunks = [audio_chunk() for _ in range(calls)]  # as window.py: mix outside
     t0 = time.perf_counter()
-    for _ in range(calls):
-        aw.push_audio(*audio_chunk())
+    for l, r, mono in chunks:
+        aw.push_audio(l, r, None, mono)
     return (time.perf_counter() - t0) / calls * 1000
 
 def bench_tick(aw, w, h, calls):
@@ -130,13 +139,15 @@ def bench_match(aw, w, h, groups=12, per_group=15, prep=None):
             setattr(aw, attr, "main")
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     cr = cairo.Context(surf)
-    update_main_visualizer_palette(PIXELS)
+    phase = 0
+    update_main_visualizer_palette(PIXELS[phase])
     for _ in range(per_group):  # warm up caches
         if prep: prep(aw)
         aw.on_draw(aw.drawing_area, cr, w, h)
     first = steady = 0.0
     for _ in range(groups):
-        update_main_visualizer_palette(PIXELS)  # 2 Hz in the real app
+        phase = (phase + 1) % len(PIXELS)
+        update_main_visualizer_palette(PIXELS[phase])  # 2 Hz in the real app
         t0 = time.perf_counter()
         if prep: prep(aw)
         aw.on_draw(aw.drawing_area, cr, w, h)
@@ -237,8 +248,8 @@ def run():
 
     # Match (color_sync=1) steady state: main palette updating 2x/s
     t0 = time.perf_counter()
-    for _ in range(20):
-        update_main_visualizer_palette(PIXELS)
+    for i in range(20):
+        update_main_visualizer_palette(PIXELS[i % len(PIXELS)])
     print(f"REF main_palette_update={(time.perf_counter() - t0) / 20 * 1000:.2f}ms per call"
           " (window.py pays this twice a second while aux windows are open)", flush=True)
     for kind in KINDS:
@@ -251,6 +262,12 @@ def run():
         if kind in SPECTRAL:
             first, steady = bench_match(aw, w, h, prep=force_new_row)
             print(f"PERF kind={kind:<12} match-active palette-bump-frame={first:.2f}ms"
+                  f" steady-frame={steady:.2f}ms", flush=True)
+            # 0.05s Color Sampling Rate at 30fps: a palette update
+            # roughly every other frame (per_group=2).
+            first, steady = bench_match(aw, w, h, groups=10, per_group=2,
+                                        prep=force_new_row)
+            print(f"PERF kind={kind:<12} match-fastpoll(0.05s) bump-frame={first:.2f}ms"
                   f" steady-frame={steady:.2f}ms", flush=True)
         aw.close(); del aw
 
