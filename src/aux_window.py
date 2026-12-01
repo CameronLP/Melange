@@ -3125,6 +3125,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
         cr.move_to(*points[0])
 
+        # Inlined rainbow_run_key arithmetic (i / (n-2) is 0..1 by
+        # construction here, so no clamp is needed): a Python function
+        # call per point was the loop's own biggest cost once the
+        # stroke-per-point overhead was gone.
+        denom = max(1, n - 2)
+
         for i in range(n - 1):
 
             p0 = points[i - 1] if i > 0 else points[i]
@@ -3132,7 +3138,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             p2 = points[i + 1]
             p3 = points[i + 2] if i + 2 < n else points[i + 1]
 
-            key = rainbow_run_key(i / max(1, n - 2))
+            key = i * RAINBOW_RUN_STEPS // denom
 
             if key != run_key:
                 cr.stroke()
@@ -3175,9 +3181,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
         cr.move_to(*points[0])
 
+        # Inlined rainbow_run_key arithmetic (see
+        # stroke_smooth_path_rainbow): a Python function call per
+        # point was the loop's own biggest cost once the
+        # stroke-per-point overhead was gone.
+        denom = max(1, n - 1)
+
         for i in range(1, n):
 
-            key = rainbow_run_key(i / max(1, n - 1))
+            key = i * RAINBOW_RUN_STEPS // denom
 
             if key != run_key:
                 cr.stroke()
@@ -3333,24 +3345,31 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             # Run-merged rainbow trace (see RAINBOW_RUN_STEPS): same
             # geometry as the per-point version - each run starts at
             # the previous run's last point - but one stroke per
-            # same-color run instead of one per point.
+            # same-color run instead of one per point. The run-key
+            # arithmetic is inlined (a function call per point was
+            # the loop's own biggest cost once strokes were merged).
             prev_px, prev_py = None, None
             run_key = None
+            lengthwise = self.scope_gradient_direction != "vertical"
+            denom = max(1, count - 1)
 
             for i in range(count):
 
                 px = x + (i / (count - 1)) * w
                 py = y + h / 2 - samples[start + i] * (h / 2 * 0.9)
 
-                if self.scope_gradient_direction == "vertical":
+                if lengthwise:
+                    # Color by position along the trace (0..1).
+                    key = i * RAINBOW_RUN_STEPS // denom
+                else:
                     # Color by amplitude deviation from centre (0 = zero
                     # crossing, 1 = positive or negative peak). Reverse
                     # flips which end of the palette is at the centre.
-                    level = max(0.0, min(1.0, abs(samples[start + i])))
-                else:
-                    level = i / (count - 1)
-
-                key = rainbow_run_key(level)
+                    level = abs(samples[start + i])
+                    key = (
+                        RAINBOW_RUN_STEPS if level >= 1.0
+                        else int(level * RAINBOW_RUN_STEPS)
+                    )
 
                 if prev_px is None:
                     run_key = key
@@ -3522,6 +3541,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         half_dot = self.vector_dot_size / 2
         rainbow = self.color_mode not in ("solid", "classic")
         run_key = None    # current rainbow run bucket (see the loop below)
+        denom = max(1, count - 1)    # for the inlined run-key arithmetic
 
         if not rainbow:
             trail_cr.set_source_rgba(
@@ -3546,8 +3566,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 # quantize into the same RAINBOW_RUN_STEPS bucket and
                 # fill as one run (one fill() per run of dots instead
                 # of one per dot - the index-ordered sweep makes this
-                # the ideal run-merging case).
-                key = rainbow_run_key(i / max(1, count - 1))
+                # the ideal run-merging case). Key arithmetic inlined,
+                # as in the other rainbow loops.
+                key = i * RAINBOW_RUN_STEPS // denom
 
                 if key != run_key:
                     if run_key is not None:
