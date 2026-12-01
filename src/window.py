@@ -1296,6 +1296,13 @@ class MelangeWindow(Adw.ApplicationWindow):
         more.append("Preferences…", "win.preferences")
         menu.append_section(None, more)
 
+        # Close without the header bar: with Hide Controls on, the
+        # window's own close button is unreachable - the same reason
+        # the mini visualizers' context menus end with Close.
+        close = Gio.Menu()
+        close.append("Close", "window.close")
+        menu.append_section(None, close)
+
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.set_parent(self.content_box)
         popover.set_has_arrow(False)
