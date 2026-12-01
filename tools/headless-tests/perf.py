@@ -86,7 +86,8 @@ def audio_chunk():
 
 def feed(aw, n):
     for _ in range(n):
-        aw.push_audio(*audio_chunk())
+        l, r, mono = audio_chunk()
+        aw.push_audio(l, r, None, mono)
 
 def force_new_row(aw):
     aw.last_spectrogram_frame_time = 0.0
