@@ -757,11 +757,23 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         view.set_content(page)
         dialog.set_child(view)
 
+        # Escape closes the dialog - without capturing `dialog` in the
+        # closure: that cycle (dialog -> controller -> closure ->
+        # dialog) passes through GTK's C code, which Python's GC can't
+        # see into, and it kept every settings dialog and its whole
+        # page subtree alive forever (~2.5 MB per open/close cycle -
+        # see tools/headless-tests/leaks.py phase C). The controller's
+        # own widget IS the dialog, resolved at call time, so nothing
+        # in Python has to hold it.
         keys = Gtk.EventControllerKey()
-        keys.connect(
-            "key-pressed",
-            lambda controller, keyval, *args: (dialog.close() or True) if keyval == Gdk.KEY_Escape else False
-        )
+
+        def escape_pressed(controller, keyval, *args):
+            if keyval == Gdk.KEY_Escape:
+                controller.get_widget().close()
+                return True
+            return False
+
+        keys.connect("key-pressed", escape_pressed)
         dialog.add_controller(keys)
 
         dialog.connect("closed", self.on_settings_dialog_closed)
@@ -781,6 +793,14 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
         self.settings_dialog = None
         self._settings_dialog_floating = False
+
+        # Drop the content subtree too (the ToolbarView + Preferences
+        # page), not just this window's own reference: the page's
+        # widgets hold callbacks bound to this window, and any cycle
+        # back through the dialog would otherwise keep the whole
+        # ~2.5 MB subtree alive (leaks.py phase C).
+        dialog.set_child(None)
+
         self.reset_to_current_controls()
 
         return False
