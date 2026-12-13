@@ -388,7 +388,7 @@ class ProjectMView(Gtk.GLArea):
         # when the projectM instance exists, see apply_settings.
         self.sensitivity = 1.0
         self.mesh_size = (48, 36)
-        self.frame_rate_cap = 0          # 0 = every frame the display shows
+        self.frame_rate_cap = 60         # 0 = every frame the display shows
         self.render_scale = 1.0
         self.beat_cuts_enabled = False
         self.beat_threshold = 2.0

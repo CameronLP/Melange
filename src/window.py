@@ -3208,7 +3208,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return self.build_slider_row(
             "Framerate",
-            10.0, 61.0, 1.0, 61.0,
+            # 60 by default, not Uncapped: MilkDrop presets are made
+            # for ~60 fps, and uncapped renders every frame a 120-165 Hz
+            # monitor shows (2-2.75x the GPU work for no visible gain).
+            # Matches ProjectMView.frame_rate_cap's own default.
+            10.0, 61.0, 1.0, 60.0,
             format_framerate,
             framerate_changed,
             store_as="framerate_scale"
