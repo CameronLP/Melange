@@ -4675,6 +4675,57 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         return cx, cy, scale
 
+    @staticmethod
+    def reuse_surface(surface, width, height):
+        """(surface, context) for a fresh, fully transparent ARGB32
+        image of this size - the existing one cleared if its size still
+        matches. The 3D kinds re-render ~12 times a second; allocating
+        (and page-faulting in) a new window-sized image every time was
+        pure churn."""
+
+        width, height = max(1, width), max(1, height)
+
+        if (
+            surface is not None
+            and surface.get_width() == width
+            and surface.get_height() == height
+        ):
+            cr = cairo.Context(surface)
+            cr.set_operator(cairo.OPERATOR_CLEAR)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_OVER)
+            return surface, cr
+
+        if surface is not None:
+            surface.finish()
+
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+
+        return surface, cairo.Context(surface)
+
+    @staticmethod
+    def projection_terms(count, cx, cy, scale, azimuth, elevation):
+        """Per-axis-position terms of project_3d_point, for projecting
+        a whole count x count-style grid without a method call per
+        point. The projection is linear (no perspective divide), so
+        for grid coordinate u = (i / (count - 1) - 0.5) * 2:
+
+            screen_x = cx + scale * (x * cos_a - y * sin_a)
+            ry       = x * sin_a + y * cos_a
+            screen_y = cy - scale * (ry * sin_e + z * cos_e)
+            depth    = ry * cos_e - z * sin_e
+
+        Returns (us, cos_a, sin_a, cos_e, sin_e): the grid coordinates
+        and the trig, for callers to combine inline."""
+
+        us = [(i / max(1, count - 1) - 0.5) * 2 for i in range(count)]
+
+        return (
+            us,
+            math.cos(azimuth), math.sin(azimuth),
+            math.cos(elevation), math.sin(elevation),
+        )
+
     def project_3d_point(self, x, y, z, cx, cy, scale, azimuth, elevation):
 
         # A simple oblique/orthographic (not perspective-correct) 3D
@@ -4717,13 +4768,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def render_terrain_surface(self, width, height):
 
-        if self.terrain_surface is not None:
-            self.terrain_surface.finish()
-
-        self.terrain_surface = cairo.ImageSurface(
-            cairo.FORMAT_ARGB32, max(1, width), max(1, height)
-        )
-        cr = cairo.Context(self.terrain_surface)
+        self.terrain_surface, cr = self.reuse_surface(self.terrain_surface, width, height)
 
         self.paint_background(cr)
 
@@ -4745,31 +4790,34 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # rotated depth (used for the back-to-front sort below) is the
         # same for every point in it - only the first point's depth
         # needs computing per row, not one sort key per point.
+        # project_3d_point, inlined (see projection_terms): this runs
+        # for every point of every row on every new row, ~12x a second.
+        xs, cos_a, sin_a, cos_e, sin_e = self.projection_terms(
+            bin_count, cx, cy, scale, self.terrain_azimuth, self.terrain_elevation
+        )
+        ys = self.projection_terms(row_count, cx, cy, scale, 0.0, 0.0)[0]
+        screen_xs = [cx + scale * x * cos_a for x in xs]
+        ry_xs = [x * sin_a for x in xs]
+        z_scale = scale * cos_e
         projected_rows = []
 
         for row_index, levels in enumerate(rows):
 
-            y = (row_index / max(1, row_count - 1) - 0.5) * 2
+            y = ys[row_index]
+            x_shift = -scale * y * sin_a
+            ry_y = y * cos_a
 
-            points = []
-
-            for bin_index, level in enumerate(levels):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                points.append(self.project_3d_point(
-                    x, y, level, cx, cy, scale,
-                    self.terrain_azimuth, self.terrain_elevation
-                ))
-
-            base_points = []
-
-            for bin_index in range(bin_count):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                base_points.append(self.project_3d_point(
-                    x, y, 0.0, cx, cy, scale,
-                    self.terrain_azimuth, self.terrain_elevation
-                ))
+            # Baseline (z = 0) first; the ridge is the same points
+            # lifted by each level.
+            base_points = [
+                (sx + x_shift, cy - scale * (ry + ry_y) * sin_e)
+                for sx, ry in zip(screen_xs, ry_xs)
+            ]
+            points = [
+                (bx, by - level * z_scale)
+                for (bx, by), level in zip(base_points, levels)
+            ]
+            row_depth = (ry_xs[0] + ry_y) * cos_e - levels[0] * sin_e
 
             # This row's own peak (not average) loudness, mapped
             # through a color scale - a genuine elevation-style color
@@ -4797,7 +4845,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     scaled_peak_level, self.terrain_color_lo, self.terrain_color_hi
                 )
 
-            projected_rows.append((points[0][2], points, base_points, row_color))
+            projected_rows.append((row_depth, points, base_points, row_color))
 
         # Painter's algorithm: farthest rows (smallest depth) drawn
         # first, nearest (largest depth) drawn last, on top - correct
@@ -4815,10 +4863,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             # rotatable camera here instead of stacked flat in 2D.
             cr.move_to(points[0][0], points[0][1])
 
-            for px, py, _ in points[1:]:
+            for px, py in points[1:]:
                 cr.line_to(px, py)
 
-            for px, py, _ in reversed(base_points):
+            for px, py in reversed(base_points):
                 cr.line_to(px, py)
 
             cr.close_path()
@@ -4844,7 +4892,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             cr.new_path()
             cr.move_to(points[0][0], points[0][1])
 
-            for px, py, _ in points[1:]:
+            for px, py in points[1:]:
                 cr.line_to(px, py)
 
             cr.stroke()
@@ -4958,13 +5006,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def render_waterfall_surface(self, width, height):
 
-        if self.waterfall_surface is not None:
-            self.waterfall_surface.finish()
-
-        self.waterfall_surface = cairo.ImageSurface(
-            cairo.FORMAT_ARGB32, max(1, width), max(1, height)
-        )
-        cr = cairo.Context(self.waterfall_surface)
+        self.waterfall_surface, cr = self.reuse_surface(self.waterfall_surface, width, height)
 
         self.paint_background(cr)
 
@@ -5016,21 +5058,30 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 for levels in rows
             ]
 
+        # project_3d_point, inlined (see projection_terms).
+        xs, cos_a, sin_a, cos_e, sin_e = self.projection_terms(
+            bin_count, cx, cy, scale, self.waterfall_azimuth, self.waterfall_elevation
+        )
+        ys = self.projection_terms(row_count, cx, cy, scale, 0.0, 0.0)[0]
+        screen_xs = [cx + scale * x * cos_a for x in xs]
+        ry_xs = [x * sin_a for x in xs]
+        height_scale = self.waterfall_height_scale
         grid = []
 
         for row_index in range(row_count):
 
-            y = (row_index / max(1, row_count - 1) - 0.5) * 2
+            y = ys[row_index]
+            x_shift = -scale * y * sin_a
+            ry_y = y * cos_a
             row_points = []
-            levels = rows[row_index]
 
-            for bin_index in range(bin_count):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                z = levels[bin_index] * self.waterfall_height_scale
-                row_points.append(self.project_3d_point(
-                    x, y, z, cx, cy, scale,
-                    self.waterfall_azimuth, self.waterfall_elevation
+            for sx, ry_x, level in zip(screen_xs, ry_xs, rows[row_index]):
+                ry = ry_x + ry_y
+                z = level * height_scale
+                row_points.append((
+                    sx + x_shift,
+                    cy - scale * (ry * sin_e + z * cos_e),
+                    ry * cos_e - z * sin_e,
                 ))
 
             grid.append(row_points)
