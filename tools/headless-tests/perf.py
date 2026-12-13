@@ -64,7 +64,8 @@ _pos = [0]
 # visualizer's palette keeps moving, and the no-op gate in
 # update_main_visualizer_palette must not collapse the bench into
 # steady-state.
-PX_W, PX_H = 160, 90
+# 32x32: the size sample_colors really reads back (projectm_view.py).
+PX_W, PX_H = 32, 32
 PIXELS = [
     b"".join(
         bytes((int(255 * (0.3 + 0.6 * abs(math.sin(i * 0.13 + j + k * 0.4)))),
@@ -194,7 +195,12 @@ VARIANTS = {
     "vu": [("led", lambda w: setattr(w, "vu_style", "led")),
            ("needle", lambda w: setattr(w, "vu_style", "needle"))],
     "terrain": [("auto-rotate", lambda w: setattr(w, "terrain_auto_rotate", True))],
-    "waterfall": [("auto-rotate", lambda w: setattr(w, "waterfall_auto_rotate", True))],
+    "waterfall": [
+        ("auto-rotate", lambda w: setattr(w, "waterfall_auto_rotate", True)),
+        ("untextured", lambda w: setattr(w, "waterfall_textured", False)),
+        ("flat", lambda w: setattr(w, "waterfall_height_scale", 0.0)),
+        ("tall", lambda w: setattr(w, "waterfall_height_scale", 2.0)),
+    ],
     "pipes": [("12 pipes", lambda w: setattr(w, "pipes_max_pipes", 12))],
     "peak": [("outline", lambda w: setattr(w, "led_peak_style", "outline"))],
 }
