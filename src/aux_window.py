@@ -2566,31 +2566,32 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # A faded, vertically-flipped copy of the same content drawn
         # again into the bottom portion of the window - the classic
-        # media-player-visualizer "reflection" look. push_group/
-        # pop_group_to_source renders render_func once into an offscreen
-        # pattern so the flip+fade can be applied to it as a whole,
-        # rather than needing render_func itself to know about mirroring.
+        # media-player-visualizer "reflection" look. render_func runs
+        # once, into an offscreen group; that one pattern is painted
+        # as-is for the main area and again through a flipping pattern
+        # matrix + fade mask for the reflection. (It used to call
+        # render_func twice - the whole spectrum/spectrogram cost,
+        # doubled, whenever the reflection was on.)
         main_height = height * 0.7
         reflection_height = height - main_height
+
+        cr.push_group()
+        render_func(cr, width, main_height)
+        pattern = cr.pop_group()
 
         cr.save()
         cr.rectangle(0, 0, width, main_height)
         cr.clip()
-        render_func(cr, width, main_height)
+        cr.set_source(pattern)
+        cr.paint()
         cr.restore()
 
-        cr.push_group()
-        cr.save()
-        # Flips render_func's own [0, main_height] coordinate space so
-        # main_height (its bottom edge) lands exactly on the seam
-        # between the real content and the reflection, with 0 (its top
-        # edge) landing furthest away - same orientation a real
-        # reflection in water would have.
-        cr.translate(0, main_height * 2)
-        cr.scale(1, -1)
-        render_func(cr, width, main_height)
-        cr.restore()
-        pattern = cr.pop_group()
+        # The pattern matrix maps user space to pattern space: y ->
+        # 2 * main_height - y mirrors render_func's [0, main_height]
+        # about the seam, so main_height (its bottom edge) lands on the
+        # seam and 0 (its top edge) furthest away - the orientation a
+        # real reflection in water has.
+        pattern.set_matrix(cairo.Matrix(1, 0, 0, -1, 0, main_height * 2))
 
         cr.save()
         cr.rectangle(0, main_height, width, reflection_height)
