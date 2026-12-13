@@ -660,6 +660,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.current_sink = None
         self.pinned_sink = None
         self.pactl_event_timer = None
+        self.pactl_event_generation = 0
         self._closing = False
         self.preset_locked = False
         self.paused = False
@@ -6889,19 +6890,6 @@ class MelangeWindow(Adw.ApplicationWindow):
             ["pactl", "get-default-sink"]
         ).decode().strip()
 
-    def list_sinks(self):
-
-        raw = subprocess.check_output(
-            ["pactl", "-f", "json", "list", "sinks"]
-        )
-
-        sinks = json.loads(raw)
-
-        return [
-            (sink["name"], sink["description"])
-            for sink in sinks
-        ]
-
     # Longest label the Audio Source submenu will show. GtkPopoverMenu
     # sizes every page to its widest item, so one long sink name made
     # the whole main menu extremely wide, not just the submenu.
@@ -6963,11 +6951,16 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     # Audio Source (Settings > Audio): output devices (their monitors),
     # Microphone and None, in a combo row driving win.audio-source.
-    # Rebuilt when devices appear/disappear (on_pactl_event).
-    def rebuild_audio_source_menu(self):
+    # Rebuilt when devices appear/disappear (on_pactl_event), from
+    # sink labels already fetched off the main thread; with none given
+    # (building the row) they're fetched here.
+    def rebuild_audio_source_menu(self, sink_labels=None):
+
+        if sink_labels is None:
+            sink_labels = self.list_sink_labels()
 
         self.audio_source_choices = (
-            list(self.list_sink_labels())
+            list(sink_labels)
             + [("mic", "Microphone"), ("none", "None")]
         )
 
@@ -7046,7 +7039,12 @@ class MelangeWindow(Adw.ApplicationWindow):
                 # it once per event in that burst was stalling the main
                 # thread repeatedly right when a switch happens - hence
                 # debouncing to a single run per burst.
-                if "on server" in line or "on sink" in line:
+                # Exactly "on sink #N", not "on sink-input #N": a
+                # sink-input is any app's playback stream, so matching
+                # those (as a plain "on sink" substring did) ran this on
+                # every volume change, track change and stream start/
+                # stop anywhere on the system.
+                if " on server" in line or " on sink #" in line:
 
                     GLib.idle_add(
                         self.schedule_pactl_event
@@ -7072,22 +7070,48 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return False
 
+    # The `pactl` query blocks for tens of milliseconds, so it runs on
+    # a worker thread; only applying the result (rebuilding the combo
+    # row, the pinned-sink check) happens on the main thread. One
+    # query serves both - list_sink_labels has every sink's name. A
+    # generation number drops results overtaken by a newer event.
     def run_pactl_event(self):
 
         self.pactl_event_timer = None
+        self.pactl_event_generation += 1
 
-        self.on_pactl_event()
+        threading.Thread(
+            target=self.query_sinks_for_event,
+            args=(self.pactl_event_generation,),
+            daemon=True
+        ).start()
 
         return False
 
-    def on_pactl_event(self):
+    def query_sinks_for_event(self, generation):
 
-        self.rebuild_audio_source_menu()
+        try:
+            sink_labels = self.list_sink_labels()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+            print("Couldn't list audio devices:", error)
+            return
+
+        GLib.idle_add(
+            self.on_pactl_event, sink_labels, generation,
+            priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def on_pactl_event(self, sink_labels, generation):
+
+        if getattr(self, "_closing", False) or generation != self.pactl_event_generation:
+            return False
+
+        self.rebuild_audio_source_menu(sink_labels)
 
         if self.pinned_sink is None:
             return False
 
-        known_sinks = {name for name, _ in self.list_sinks()}
+        known_sinks = {name for name, _ in sink_labels}
 
         if self.pinned_sink not in known_sinks:
 
