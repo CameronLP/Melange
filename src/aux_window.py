@@ -5079,12 +5079,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # tall peak) could still get drawn *after*, and therefore on
         # top of, a nearer quad's already-painted fill. Reported from
         # real use as stray wireframe lines cutting across tall peaks.
-        # Interleaving fixes it at the cost of switching antialiasing
-        # twice per quad instead of twice total - fine given the
-        # bounded quad count here.
-        for depth, p1, p2, p3, p4, color in quads:
+        # The outline is drawn without antialiasing too: an
+        # antialiased stroke per quad was about half the whole render
+        # (~6 of ~12 ms per row at the default size), a crisp 1 px
+        # line is ~4x cheaper and reads the same as a texture.
+        textured = self.waterfall_textured
+        cr.set_antialias(cairo.ANTIALIAS_NONE)
+        cr.set_line_width(1.0)
 
-            cr.set_antialias(cairo.ANTIALIAS_NONE)
+        for depth, p1, p2, p3, p4, color in quads:
 
             cr.move_to(p1[0], p1[1])
             cr.line_to(p2[0], p2[1])
@@ -5093,15 +5096,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             cr.close_path()
 
             cr.set_source_rgb(*color)
-            cr.fill_preserve()
 
-            if self.waterfall_textured:
-                cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
+            if textured:
+                cr.fill_preserve()
                 cr.set_source_rgba(0, 0, 0, 0.35)
-                cr.set_line_width(1.0)
                 cr.stroke()
             else:
-                cr.new_path()
+                cr.fill()
 
         cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
 
