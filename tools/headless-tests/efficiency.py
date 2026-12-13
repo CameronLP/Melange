@@ -109,6 +109,23 @@ def run():
     check("audio source list rebuilt", len(win.audio_source_choices) >= 2,
           [v for v, _ in win.audio_source_choices])
 
+    # Preset browser tree: folders only until expanded
+    import gc
+    from melange.window import PresetTreeNode
+    gc.collect()
+    nodes = sum(1 for o in gc.get_objects() if isinstance(o, PresetTreeNode))
+    check("preset tree builds only top-level nodes up front", nodes < 200, nodes)
+    root = win.preset_tree_root
+    check("preset tree has top-level folders", root.get_n_items() > 0, root.get_n_items())
+    folder = root.get_item(root.get_n_items() - 1)
+    children = win.preset_tree_children(folder.level)
+    check("expanding a folder yields its contents", len(children) > 0 and folder.title.endswith(")"),
+          f"{folder.title}: {len(children)}")
+    leaf = children[-1]
+    while leaf.preset_name is None:
+        leaf = win.preset_tree_children(leaf.level)[-1]
+    check("tree leaves are real catalog presets", win.presets.contains(leaf.preset_name), leaf.preset_name)
+
     # A stale generation is dropped
     before = list(win.audio_source_choices)
     win.on_pactl_event([("bogus", "Bogus")], win.pactl_event_generation - 1)

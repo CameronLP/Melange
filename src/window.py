@@ -144,13 +144,17 @@ class PresetTreeNode(GObject.Object):
 
     __gtype_name__ = "MelangePresetTreeNode"
 
-    def __init__(self, title, preset_name=None, children=None):
+    def __init__(self, title, preset_name=None, level=None):
 
         super().__init__()
 
         self.title = title
         self.preset_name = preset_name  # None for a folder
-        self.children = children or []
+        # A folder's contents as build_preset_tree_nodes' nested dict
+        # ({subfolder: {...}, None: [preset names]}); its child nodes
+        # are only made when it's expanded (preset_tree_children), not
+        # ~10,000 GObjects up front.
+        self.level = level
 
 # Must match the Preferences controls' own defaults (Cycle Interval 30s,
 # no jitter, Shuffle on, Transition Blend Time 3s).
@@ -5426,11 +5430,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         def create_children(node):
 
-            if not node.children:
+            if not node.level:
                 return None
 
             store = Gio.ListStore(item_type=PresetTreeNode)
-            store.splice(0, 0, node.children)
+            store.splice(0, 0, self.preset_tree_children(node.level))
 
             return store
 
@@ -5513,24 +5517,13 @@ class MelangeWindow(Adw.ApplicationWindow):
 
             level.setdefault(None, []).append(name)
 
-        def to_nodes(level):
+        return self.preset_tree_children(root)
 
-            # Your Presets first, then the collection's categories.
-            folders = sorted(
-                (key for key in level if key is not None),
-                key=lambda folder: (folder != USER_PRESETS_FOLDER, folder)
-            )
-            nodes = []
-
-            for folder in folders:
-                children = to_nodes(level[folder])
-                count = count_presets(level[folder])
-                nodes.append(PresetTreeNode(f"{folder} ({count})", children=children))
-
-            for name in sorted(level.get(None, []), key=str.casefold):
-                nodes.append(PresetTreeNode(name, preset_name=name))
-
-            return nodes
+    # The nodes directly inside one level of build_preset_tree_nodes'
+    # nested dict: its folders (Your Presets first), then its presets.
+    # Called for the top level up front and for each folder only when
+    # it's expanded.
+    def preset_tree_children(self, level):
 
         def count_presets(level):
 
@@ -5538,7 +5531,20 @@ class MelangeWindow(Adw.ApplicationWindow):
                 count_presets(sub) for key, sub in level.items() if key is not None
             )
 
-        return to_nodes(root)
+        folders = sorted(
+            (key for key in level if key is not None),
+            key=lambda folder: (folder != USER_PRESETS_FOLDER, folder)
+        )
+        nodes = []
+
+        for folder in folders:
+            count = count_presets(level[folder])
+            nodes.append(PresetTreeNode(f"{folder} ({count})", level=level[folder]))
+
+        for name in sorted(level.get(None, []), key=str.casefold):
+            nodes.append(PresetTreeNode(name, preset_name=name))
+
+        return nodes
 
     def refresh_preset_tree(self):
 
