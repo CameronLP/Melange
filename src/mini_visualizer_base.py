@@ -1024,6 +1024,18 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
         self.draw_with_colors(area, cr, width, height)
 
+    def uses_main_colors(self):
+        """Whether anything in this window takes colors from the main
+        visualizer: the Match slider, or any setting set to "Main
+        Visualizer" (background, peak hold, ...), including the main
+        window's background sync, which sets background_mode itself.
+        The main window only samples the frame while something does."""
+
+        if getattr(self, "color_sync", 0) > 0:
+            return True
+
+        return any(getattr(self, name, None) == "main" for name in SAVED_SETTINGS)
+
     def draw_with_colors(self, area, cr, width, height):
 
         if self.color_sync <= 0 and not self.reverse_colors and self.color_mode != "gradient":

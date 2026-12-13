@@ -414,6 +414,11 @@ class ProjectMView(Gtk.GLArea):
         # 32x32 and read back (4 KB). on_colors(bytes RGBA) gets it;
         # None = off.
         self.on_colors = None
+        # Optional () -> bool: whether anyone wants the colors right
+        # now. Asked at most once per sampling interval; when it says
+        # no, the readback (a GPU blit plus a blocking glReadPixels)
+        # is skipped entirely.
+        self.colors_wanted = None
         self.color_sample = None         # (framebuffer, texture, 32, 32)
         self.last_color_sample = 0.0
         # How often the frame is sampled for "Main Visualizer" colors,
@@ -606,7 +611,8 @@ class ProjectMView(Gtk.GLArea):
             now = time.monotonic()
             if now - self.last_color_sample >= self.color_sample_interval:
                 self.last_color_sample = now
-                self.sample_colors(framebuffer.value, width, height)
+                if self.colors_wanted is None or self.colors_wanted():
+                    self.sample_colors(framebuffer.value, width, height)
 
         return True
 

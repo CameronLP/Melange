@@ -336,6 +336,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             )
             self.projectm_view.on_beat = self.on_projectm_beat
             self.projectm_view.on_colors = self.on_projectm_colors
+            self.projectm_view.colors_wanted = self.main_colors_wanted
             self.projectm_view.color_sample_interval = self.color_sample_interval
             visualizer = self.projectm_view
         else:
@@ -2838,16 +2839,37 @@ class MelangeWindow(Adw.ApplicationWindow):
         if action is not None:
             action.set_state(GLib.Variant("b", False))
 
+    # Whether anything takes colors from the main visualizer: Now
+    # Playing following it, or a mini visualizer using Match / a "Main
+    # Visualizer" color. Checked by projectm_view before each color
+    # sample, so the GPU readback and the palette math (~1.5 ms) only
+    # run while something uses them - not merely while any mini
+    # visualizer is open.
+    def main_colors_wanted(self):
+
+        # getattr: the view exists (and could render) before the rest
+        # of __init__ has set these up.
+        sources = (
+            getattr(self, "now_playing_text_source", None),
+            getattr(self, "now_playing_bg_source", None),
+        )
+
+        if "main" in sources:
+            return True
+
+        return any(
+            aux.uses_main_colors()
+            for aux in getattr(self, "aux_windows", {}).values()
+        )
+
     def on_projectm_colors(self, pixels):
 
-        # Only worth working out while something uses it: a mini
-        # visualizer, or Now Playing matching the main visualizer.
-        matching = "main" in (self.now_playing_text_source, self.now_playing_bg_source)
+        if getattr(self, "_closing", False) or not self.main_colors_wanted():
+            return
 
-        if self.aux_windows or matching:
-            update_main_visualizer_palette(pixels)
+        update_main_visualizer_palette(pixels)
 
-        if matching:
+        if "main" in (self.now_playing_text_source, self.now_playing_bg_source):
             self.apply_now_playing_text_style()
 
     def forward_audio_to_aux_windows(self, data):
