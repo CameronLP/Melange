@@ -1651,6 +1651,37 @@
       `tools/headless-tests/drawfuzz.py` (51/51: every kind at extreme
       settings through the new code paths) and a full re-profile;
       headless `auxfuzz.py` could not run - see the new TODO below.
+- [x] **Done 2026-12-13 (branch `perf/app-efficiency`):** App
+      efficiency, second pass - the main window, audio path, color
+      sampling, the 3D kinds, the FFT and memory. Review, baseline and
+      plan in `docs/app-efficiency-plan.md`; measured with an
+      old-vs-new A/B of `perf.py` in one session (unchanged code
+      within +-3%). Fixes: pactl subscribe filter no longer matches
+      sink-input events (every volume/track/stream change in any app
+      ran 2-3 blocking pactl calls on the main thread) and its query
+      now runs on a worker thread; main visualizer Framerate defaults
+      to 60 instead of Uncapped; the main frame is only sampled for
+      colors (GPU blit + blocking glReadPixels + palette math) while
+      something uses them; the pause snapshot is freed on unpause;
+      FFT in C via libgstfft/ctypes (1.4 -> 0.26 ms, same output);
+      Waterfall outlines non-antialiased + inline projection + surface
+      reuse (11.4 -> 4.7 ms per row); Terrain inline projection +
+      surface reuse (7.1 -> 4.0 ms); Spectrum 3.0 -> 1.8 ms;
+      Spectrogram column 1.6 -> 0.44 ms; Mirror Reflection renders
+      once; the preset browser builds tree nodes on expand (9,984 ->
+      10 at startup, ~30k fewer Python objects, RSS ~-10 MB).
+      Verified: new `efficiency.py` (21/21), drawfuzz 51/51, leaks
+      9/9, np_follows 12/12, old-vs-new pixel comparison (Terrain,
+      untextured Waterfall and Mirror Reflection pixel-identical).
+      Not done: silence gate (behavior change, needs a decision),
+      compact zip index (~3-4 MB, not worth replacing stdlib code).
+- [ ] colors.py and bg.py are stale too: colors.py drives
+      `settings_split` (hangs like auxfuzz.py), bg.py expects 3
+      background choices and the old default (there are 6 now,
+      default System Theme). Found during the app-efficiency pass.
+- [ ] `pactl subscribe` outlives Melange when Melange is killed (the
+      sandbox stays up holding it); headless test runs left several
+      behind. A PR_SET_PDEATHSIG for the child would fix it.
 - [ ] auxfuzz.py (and toggle.py's settings-button checks) are stale
       against the current settings UI - they drive the old settings
       *sidebar* API (`settings_split`, `settings_button.set_active`,

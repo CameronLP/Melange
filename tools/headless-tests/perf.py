@@ -212,7 +212,12 @@ def run():
     if win is None:
         return True
 
-    t0 = time.perf_counter(); spectrum_magnitudes(SIG[:FFT_SIZE]); shared_ms = (time.perf_counter() - t0) * 1000
+    print(f"MODULE {A.__file__}", flush=True)
+    spectrum_magnitudes(SIG[:FFT_SIZE])  # warm-up (one-time table / library setup)
+    t0 = time.perf_counter()
+    for _ in range(50):
+        spectrum_magnitudes(SIG[:FFT_SIZE])
+    shared_ms = (time.perf_counter() - t0) / 50 * 1000
     print(f"REF shared_fft_2048={shared_ms:.3f}ms per call (window.py pays this once per chunk)")
 
     for kind in KINDS:

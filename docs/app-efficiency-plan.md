@@ -118,22 +118,22 @@ form to the Waterfall grid. Target: Terrain 7.3 → ~4.5 ms.
 
 ### Phase 3 — FFT out of Python
 
-**8. GStreamer `spectrum` element** (in the GNOME 49 runtime —
-checked; numpy is not, and bundling it costs ~30 MB)
-- `tee` the capture pipeline: `… ! tee name=t t. ! queue ! appsink …`
-  `t. ! queue ! audioconvert ! spectrum bands=1024 interval=<chunk>
-  post-messages=false ! fakesink`.
-- Enable `post-messages` only while a spectral window with gain 1.0
-  is open (same gate as today's shared FFT).
-- Convert its dB magnitudes to the scale `real_fft_magnitudes` gives
-  (it uses its own window function). Calibrate with sine sweeps
-  against the Python FFT, and adjust until spectrum / spectrogram /
-  terrain / waterfall / pipes look the same.
-- Keep the Python FFT as the fallback for gain != 1.0 windows and if
-  the element is missing.
-- Target: ~7% of a core → ~0 Python time.
-- Risk: medium (calibration, timing alignment with the PCM chunks).
-  Its own commit, easy to revert.
+**8. FFT in C via libgstfft** (changed from the original plan)
+
+The first idea was GStreamer's `spectrum` element in the capture
+pipeline. Calibration (1 kHz sine, both paths) showed why not: its
+magnitudes arrive as a `GstValueList`, which PyGObject can't convert
+without the gst-python overrides (not in the runtime). Parsing the
+message string costs ~0.7 ms. It also uses a Hamming window and
+averages over its interval, so the bars would look different.
+
+Instead, `spectrum_magnitudes` calls GStreamer's C FFT
+(`libgstfft-1.0.so.0`, `gst_fft_f32_fft`) through ctypes, as
+projectm_view.py already does for libprojectM. It's the same transform
+and scale as `real_fft_magnitudes` (max relative difference 1.7e-5,
+float32), 0.31 ms vs 1.25 ms per call in the runtime. The Python FFT
+stays as the fallback if the library can't be loaded. This also speeds
+up the per-window FFT of gain != 1.0 windows.
 
 ### Phase 4 — memory and polish
 
@@ -142,12 +142,9 @@ Build leaf `PresetTreeNode`s in `create_children` when a folder is
 expanded, not for all 9,984 at startup. Folders keep a reference to
 their name list. ~2 MB.
 
-**10. Drop retained pathlib objects** — `projectm_view.py:265`,
-`:351`
-`ZipPreset.stem` / `preset_folders` build a `Path` per call. Use plain
-string splitting on `member` (zip names always use `/`). Find what
-keeps the ~2.8 MB of Paths alive (tracemalloc traceback) and remove
-it.
+**10. ~~Drop retained pathlib objects~~** (dropped: the ~2.8 MB
+"pathlib" allocations are the preset *name strings* - `Path.stem`
+results kept as catalog keys - not Path objects. Needed data.)
 
 **11. Compact zip index (optional)** — `projectm_view.py:272`
 `zipfile.ZipFile` keeps a `ZipInfo` per member (~5 MB). Replace it with
@@ -204,12 +201,64 @@ scrolling empty rows. Relates to the TODO "Silence auto-pause" entry.
 ## Status
 
 - [x] Review + baseline (this doc)
-- [ ] Harness fixes
-- [ ] Phase 1 (fixes 1–4)
-- [ ] Phase 2 (fixes 5–7)
-- [ ] Phase 3 (fix 8)
-- [ ] Phase 4 (fixes 9–12; 13 only if wanted)
+- [x] Harness fixes (perf.py fixture + variants + warmed FFT REF, mem.py, efficiency.py)
+- [x] Phase 1 (fixes 1–4)
+- [x] Phase 2 (fixes 5–7)
+- [x] Phase 3 (fix 8, via libgstfft instead of the spectrum element)
+- [x] Phase 4: fix 9 and fix 12. Fix 10 dropped (not waste). Fix 11 skipped
+  (~3–4 MB, not worth replacing stdlib zip reading). Fix 13 not done (needs a
+  decision on the behaviour change).
 
-## Results
+## Results (2026-12-13)
 
-_(fill in per phase)_
+### CPU — A/B in one session
+
+Old (8c7ad34) vs new Python package, loaded over the same installed
+Flatpak via PYTHONPATH. Two rounds in order old, new, new, old.
+Unchanged code (scopes, VU, palette math) stays within ±3% between
+runs, so these differences are real. The baseline table above came from
+a separate run on a slower machine state; use these numbers.
+
+| Case | Old (r1 / r2) | New (r1 / r2) | Change |
+|---|---|---|---|
+| FFT 2048 (warm) | 1.49 / 1.28 ms | 0.26 / 0.26 ms | **−81%** |
+| Waterfall, new row | 11.42 / 11.47 | 4.66 / 4.80 | **−59%** |
+| Waterfall, auto-rotate | 11.79 / 12.39 | 5.26 / 5.33 | −56% |
+| Waterfall, Match active | 13.02 / 11.68 | 5.35 / 5.34 | −57% |
+| Terrain, new row | 7.20 / 6.98 | 4.02 / 4.07 | **−43%** |
+| Terrain, Match active | 8.06 / 7.07 | 4.60 / 4.59 | −39% |
+| Spectrum (bench computes its own FFT) | 2.98 / 2.97 | 1.80 / 1.80 | **−39%** |
+| Spectrum, 64 bars | 5.36 / 5.03 | 3.85 / 3.84 | −26% |
+| Spectrogram, new column | 1.63 / 1.63 | 0.44 / 0.44 | **−73%** |
+| Oscilloscope / X-Y / Vector Scope | unchanged | unchanged | ±3% |
+
+Correction to the review: the "3.1 ms shared FFT" was a single cold call
+(table setup included). Warm, it was ~1.4 ms, about 3% of a core at
+~24 chunks/s, not 7%. It's now ~0.6%.
+
+Not visible in perf.py (they're outside the draw path), verified by
+`efficiency.py` instead:
+- No color readback or palette math while nothing uses the main
+  visualizer's colors (was every 0.15 s with any mini viz open).
+- Main view capped at 60 fps by default.
+- No pactl calls on the main thread for other apps' stream events.
+- Pause snapshot texture freed on unpause.
+
+### Memory — mem.py
+
+| | Before | After |
+|---|---|---|
+| Main window, VmRSS / RssAnon | 230 / 122 MB | 219 / 113 MB |
+| + 6 mini visualizers | 265 / 157 MB | 251 / 144 MB |
+| PresetTreeNode objects at startup | 9,984 | 10 |
+| Python objects | 80,276 | 50,731 |
+| tracemalloc total | 18.9 MB | 15.9 MB |
+
+### Rendering
+
+Old-vs-new pixel comparison on identical data: Terrain (default,
+rotated) and untextured Waterfall are pixel-identical. Mirror Reflection
+(bars, LED, smooth, spectrogram) is pixel-identical. Textured Waterfall
+differs only in the outlines (crisp instead of antialiased). drawfuzz
+51/51, leaks 9/9, np_follows 12/12, efficiency 21/21. colors.py and
+bg.py are stale (see TODO.md).
