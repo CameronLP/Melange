@@ -28,6 +28,7 @@ import json
 from pathlib import Path
 import math
 import cmath
+import ctypes
 import random
 import time
 from collections import deque
@@ -414,6 +415,48 @@ def real_fft_magnitudes(samples):
     return magnitudes
 
 
+# GStreamer's own C FFT (libgstfft, in every GNOME runtime), through
+# ctypes: (gst_fft_f32_fft, handle, input floats, output floats), or
+# False if it can't be loaded - the pure-Python FFT above is then used.
+# Same transform, window and scale as real_fft_magnitudes (unnormalized
+# forward FFT; matches it to ~2e-5 relative in float32), ~4x faster
+# per call; the remaining cost is the Python-side windowing and
+# magnitudes. The shared FFT runs once per audio chunk (~24/s) while a
+# spectral mini visualizer is open.
+_GST_FFT = None
+
+
+def _gst_fft():
+
+    global _GST_FFT
+
+    if _GST_FFT is None:
+        try:
+            lib = ctypes.CDLL("libgstfft-1.0.so.0")
+            lib.gst_fft_f32_new.restype = ctypes.c_void_p
+            lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
+            lib.gst_fft_f32_fft.restype = None
+            lib.gst_fft_f32_fft.argtypes = [ctypes.c_void_p] * 3
+
+            handle = lib.gst_fft_f32_new(FFT_SIZE, False)
+
+            if not handle:
+                raise OSError("gst_fft_f32_new failed")
+
+            _GST_FFT = (
+                lib.gst_fft_f32_fft,
+                handle,
+                (ctypes.c_float * FFT_SIZE)(),
+                # FFT_SIZE / 2 + 1 complex results, as float pairs.
+                (ctypes.c_float * (FFT_SIZE + 2))(),
+            )
+        except (OSError, AttributeError) as error:
+            print("Mini visualizers: libgstfft unavailable, using the Python FFT:", error)
+            _GST_FFT = False
+
+    return _GST_FFT
+
+
 def spectrum_magnitudes(buffer):
 
     if len(buffer) != FFT_SIZE:
@@ -422,7 +465,17 @@ def spectrum_magnitudes(buffer):
         )
 
     windowed = [s * w for s, w in zip(buffer, _HANN_WINDOW)]
-    return real_fft_magnitudes(windowed)
+    fft = _gst_fft()
+
+    if not fft:
+        return real_fft_magnitudes(windowed)
+
+    run, handle, time_data, freq_data = fft
+    time_data[:] = windowed
+    run(handle, time_data, freq_data)
+    pairs = freq_data[:FFT_SIZE]
+
+    return list(map(math.hypot, pairs[0::2], pairs[1::2]))
 
 
 class AuxVisualizerWindow(MiniVisualizerWindow):
