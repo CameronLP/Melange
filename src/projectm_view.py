@@ -542,6 +542,13 @@ class ProjectMView(Gtk.GLArea):
             self.draw_frozen_frame(width, height)
             return True
 
+        # Unpaused: the kept frame (a full-size RGBA texture + FBO, ~33
+        # MB of video memory at 4K) is no longer needed. Freed here
+        # rather than in set_paused, where the GL context may not be
+        # current.
+        if not self.paused and self.frozen is not None:
+            self.frozen = self.free_buffer(self.frozen)
+
         # The area is still 0x0 at realize, so presets are only loaded
         # once there's a real size.
         if not self.size_known:
