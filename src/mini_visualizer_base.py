@@ -44,45 +44,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 import cairo
 
-
 # Remembered between launches, per kind, in
 # ~/.config/melange/mini_visualizers.json (see load_saved_settings).
-# Everything a setting control changes, plus the 3D views' camera.
-SAVED_SETTINGS = [
-    "color", "color_style", "line_gradient", "line_color_lo", "line_color_hi", "num_bars", "decay", "show_labels",
-    "mirror_reflection", "maintain_aspect_ratio", "scope_zoom",
-    "xy_line_width", "xy_points", "xy_curved",
-    "vu_style", "vu_peak_hold", "vu_segments",
-    "peak_hold_seconds", "peak_hold_color_mode", "peak_hold_color",
-    "spectrum_peak_hold", "spectrum_height_scale", "spectrum_style",
-    "scope_time_base", "scope_trigger", "vector_persistence", "vector_dot_size",
-    "spectrogram_vertical", "spectrogram_speed", "spectrogram_palette",
-    "spectrogram_color_lo", "spectrogram_color_hi", "spectrogram_color_ceiling",
-    "terrain_palette", "terrain_color_lo", "terrain_color_hi",
-    "terrain_color_ceiling", "terrain_zoom", "terrain_show_axes",
-    "terrain_azimuth", "terrain_elevation",
-    "waterfall_palette", "waterfall_color_lo", "waterfall_color_hi",
-    "waterfall_color_ceiling", "waterfall_textured", "waterfall_height_scale",
-    "waterfall_zoom", "waterfall_show_axes",
-    "waterfall_azimuth", "waterfall_elevation",
-    "icon_name", "dvd_speed_scale", "dvd_base_size",
-    "dvd_reactivity", "dvd_beats_enabled", "dvd_beat_sensitivity",
-    "pipes_max_pipes", "pipes_base_width", "pipes_band_colors",
-    "pipes_speed_scale", "pipes_reactivity", "pipes_show_grid",
-    "pipes_fade_enabled", "pipes_fade_seconds", "pipes_auto_rotate",
-    "pipes_rotate_speed", "pipes_beats_enabled", "pipes_beat_rotation_enabled",
-    "pipes_beat_zoom_enabled", "pipes_pulse_width", "pipes_pulse_color",
-    "pipes_tube_shading", "pipes_zoom", "pipes_azimuth", "pipes_elevation",
-    # Shared (every kind)
-    "background_mode", "background_color", "gain", "frame_rate_cap",
-    "compact_mode", "freq_min", "freq_max", "xy_goniometer",
-    "terrain_auto_rotate", "terrain_rotate_speed",
-    "waterfall_auto_rotate", "waterfall_rotate_speed",
-    "view_hint_shown", "vector_auto_gain", "color_sync", "reverse_colors",
-    "terrain_pan_x", "terrain_pan_y", "waterfall_pan_x", "waterfall_pan_y",
-    "pipes_pan_x", "pipes_pan_y",
-    "scope_line_width", "peak_scale",
-]
+# Derived from the kind descriptors + HIDDEN_ATTRS (see kind_settings.py)
+# so a new setting can't silently stop being saved, and nothing is saved
+# that no longer has a control.
+from melange.kind_settings import SAVED_SETTINGS
 
 
 # Starting camera (azimuth, elevation in degrees) of the 3D kinds -
@@ -338,16 +305,44 @@ def update_main_visualizer_palette(pixels):
     else:
         dominant = stops[3]
 
-    old = MAIN_DOMINANT[0]
-    MAIN_DOMINANT[0] = tuple(old[c] + (dominant[c] - old[c]) * 0.35 for c in range(3))
+    # Eased candidates, committed only if they actually moved: with the
+    # main visualizer paused or on a static preset, every sample used
+    # to ease toward the same values and still bump
+    # MAIN_PALETTE_VERSION - invalidating every matched window's LUT
+    # and 3D surface caches for nothing. A sub-1/255-per-channel change
+    # is invisible by construction, so it's skipped entirely. On live
+    # content the eased palette inches along with almost every sample,
+    # so this gate rarely fires - the 3D kinds' render cadence
+    # (terrain/waterfall_colors_stale) is what bounds that case (see
+    # docs/mini-viz-cpu-efficiency.md).
+    old_dominant = MAIN_DOMINANT[0]
+    new_dominant = tuple(
+        old_dominant[c] + (dominant[c] - old_dominant[c]) * 0.25 for c in range(3)
+    )
 
     current = PALETTE_STOPS["main"]
-    PALETTE_STOPS["main"] = [
-        tuple(old[c] + (new[c] - old[c]) * 0.35 for c in range(3))
+    new_stops = [
+        tuple(old[c] + (new[c] - old[c]) * 0.25 for c in range(3))
         for old, new in zip(current, stops)
     ]
-    _PALETTE_LUTS.pop("main", None)
-    MAIN_PALETTE_VERSION[0] += 1
+
+    visible = 1.0 / 255.0
+
+    if (
+        any(
+            abs(a - b) >= visible
+            for stop_old, stop_new in zip(current, new_stops)
+            for a, b in zip(stop_old, stop_new)
+        )
+        or any(
+            abs(a - b) >= visible
+            for a, b in zip(old_dominant, new_dominant)
+        )
+    ):
+        MAIN_DOMINANT[0] = new_dominant
+        PALETTE_STOPS["main"] = new_stops
+        _PALETTE_LUTS.pop("main", None)
+        MAIN_PALETTE_VERSION[0] += 1
 
 
 def _palette_lut(name):
@@ -410,6 +405,11 @@ STYLE_CHOICES = [("solid", "Solid"), ("gradient", "Gradient")]
 
 PEAK_HOLD_COLOR_CHOICES = [("auto", "Automatic"), ("custom", "Custom"), ("main", "Main Visualizer")]
 
+PEAK_HOLD_TINT_CHOICES = [
+    ("white", "White"), ("meter", "Meter Color"), ("custom", "Custom"),
+    ("main", "Main Visualizer"),
+]
+
 
 METER_STYLE_CHOICES = [("classic", "Classic")] + STYLE_CHOICES
 
@@ -418,9 +418,10 @@ METER_STYLE_CHOICES = [("classic", "Classic")] + STYLE_CHOICES
 # kind has). Built partly by build_settings_controls, partly by
 # build_color_controls; build_settings_page gathers them.
 COLOR_ROW_ORDER = [
-    "Color Style", "Color", "Gradient", "Low Color", "High Color", "High Level",
+    "Color Style", "Color", "Gradient", "Gradient Direction",
+    "Low Color", "High Color", "High Level",
     "Reverse", "Bass Color", "Low Mid Color", "High Mid Color", "Treble Color",
-    "Pulse Color", "Peak Hold Color", "Match Main Visualizer",
+    "Pulse Color", "Peak Hold Color",
     "Background", "Background Color",
 ]
 
@@ -428,8 +429,13 @@ COLOR_ROW_ORDER = [
 # A color (Background Color), the main visualizer's darkest color, or
 # see-through to the desktop.
 BACKGROUND_CHOICES = [
+    ("system", "System Theme"), ("light", "Light"), ("dark", "Dark"),
     ("custom", "Color"), ("main", "Main Visualizer"), ("transparent", "Transparent"),
 ]
+
+# Fixed dark/light canvas colors (also used by theme_background_rgb).
+BACKGROUND_DARK_RGB = (0.05, 0.05, 0.06)
+BACKGROUND_LIGHT_RGB = (0.90, 0.90, 0.91)
 
 
 # 0 = redraw on every audio chunk (no cap).
@@ -595,43 +601,24 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         reset_row.append(reset_button)
         box.append(reset_row)
 
-    def build_settings_sidebar(self, controls):
-
-        page = self.build_settings_page(controls)
-
-        header = Adw.HeaderBar(show_start_title_buttons=False)
-
-        close_toggle = Gtk.ToggleButton(
-            icon_name="sidebar-show-right-symbolic",
-            tooltip_text="Settings",
-        )
-        close_toggle.bind_property(
-            "active", self.settings_split, "show-sidebar",
-            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE
-        )
-        header.pack_start(close_toggle)
-        header.set_title_widget(
-            Adw.WindowTitle(title="Settings", subtitle=AUX_WINDOW_TITLES[self.kind])
-        )
-
-        sidebar = Adw.ToolbarView()
-        sidebar.add_top_bar(header)
-        sidebar.set_content(page)
-
-        # Scrolls sideways rather than holding the window open (when
-        # it's narrow the settings open in their own window instead -
-        # see on_show_sidebar_changed).
-        scroller = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
-            vscrollbar_policy=Gtk.PolicyType.EXTERNAL,
-            child=sidebar,
-        )
-
-        return scroller
-
-    # Settings as libadwaita rows: the sidebar's content, or the
-    # separate settings window's (open_settings_window).
+    # Settings as libadwaita rows: the dialog's content.
     def build_settings_page(self, controls):
+
+        # ── New declarative system ──────────────────────────────────────
+        from melange.kind_settings import KIND_REGISTRY
+        if self.kind in KIND_REGISTRY:
+            from melange.mini_viz_settings import build_settings_page as _build_page
+            descriptors = KIND_REGISTRY[self.kind]()
+            page = _build_page(self, descriptors)
+            self.zoom_scale = None
+            zoom_row = self.settings_rows.get(f"{self.kind}_zoom")
+            if zoom_row is not None and self.kind in VIEW_KINDS:
+                self.zoom_scale = next(
+                    (w for w in self.iter_widgets(zoom_row) if isinstance(w, Gtk.Scale)), None
+                )
+            return page
+
+        # ── Legacy manual row builders (should never be reached) ─────────
 
         def children(widget):
             out = []
@@ -753,87 +740,80 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
         return max(16, int(1000 / fps))
 
-    def on_show_sidebar_changed(self, split, param):
-
-        if not split.get_show_sidebar():
-            return
-
-        min_width, min_height = self.SETTINGS_WINDOW_BELOW
-
-        if self.get_width() >= min_width and self.get_height() >= min_height:
-            return
-
-        # Undo it once the toggle <-> sidebar binding has finished
-        # propagating; doing it inside this notify left the toggle
-        # stuck "on", so the next click did nothing.
-        GLib.idle_add(self.redirect_to_settings_window)
-
-    def redirect_to_settings_window(self):
-
-        self.settings_split.set_show_sidebar(False)
-
-        # The toggle/menu work as open/close for the window too.
-        if self.settings_window is not None:
-            self.settings_window.close()
-        else:
-            self.open_settings_window()
-
-        return False
-
-    def open_settings_window(self):
+    def open_settings_dialog(self):
 
         page = self.build_settings_page(self.build_settings_controls())
         self.update_row_sensitivity()
 
-        window = Adw.Window(
+        dialog = Adw.Dialog(
             title=f"{AUX_WINDOW_TITLES[self.kind]} Settings",
-            transient_for=self,
-            default_width=340,
-            default_height=480,
         )
-        window.set_size_request(260, 200)
+        dialog.set_content_width(360)
+        dialog.set_content_height(480)
+        dialog.set_size_request(260, 200)
 
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         view.set_content(page)
-        window.set_content(view)
+        dialog.set_child(view)
 
+        # Escape closes the dialog - without capturing `dialog` in the
+        # closure: that cycle (dialog -> controller -> closure ->
+        # dialog) passes through GTK's C code, which Python's GC can't
+        # see into, and it kept every settings dialog and its whole
+        # page subtree alive forever (~2.5 MB per open/close cycle -
+        # see tools/headless-tests/leaks.py phase C). The controller's
+        # own widget IS the dialog, resolved at call time, so nothing
+        # in Python has to hold it.
         keys = Gtk.EventControllerKey()
-        keys.connect(
-            "key-pressed",
-            lambda controller, keyval, *args: (window.close() or True) if keyval == Gdk.KEY_Escape else False
-        )
-        window.add_controller(keys)
 
-        window.connect("close-request", self.on_settings_window_closed)
-        self.settings_window = window
-        window.present()
+        def escape_pressed(controller, keyval, *args):
+            if keyval == Gdk.KEY_Escape:
+                controller.get_widget().close()
+                return True
+            return False
 
-    def on_settings_window_closed(self, window):
+        keys.connect("key-pressed", escape_pressed)
+        dialog.add_controller(keys)
 
-        self.settings_window = None
-        # The sidebar's controls take over again, showing what changed.
+        dialog.connect("closed", self.on_settings_dialog_closed)
+        self.settings_dialog = dialog
+        # If the mini visualizer itself is tiny, present without a
+        # parent so the dialog floats freely on the desktop (pop-out).
+        if self.get_width() < 360 or self.get_height() < 240:
+            self._settings_dialog_floating = True
+            dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
+            dialog.present()
+        else:
+            self._settings_dialog_floating = False
+            dialog.set_presentation_mode(Adw.DialogPresentationMode.BOTTOM_SHEET)
+            dialog.present(self)
+
+    def on_settings_dialog_closed(self, dialog):
+
+        self.settings_dialog = None
+        self._settings_dialog_floating = False
+
+        # Drop the content subtree too (the ToolbarView + Preferences
+        # page), not just this window's own reference: the page's
+        # widgets hold callbacks bound to this window, and any cycle
+        # back through the dialog would otherwise keep the whole
+        # ~2.5 MB subtree alive (leaks.py phase C).
+        dialog.set_child(None)
+
         self.reset_to_current_controls()
 
         return False
 
     def reset_to_current_controls(self):
-        """Rebuild the sidebar so its controls show the current values
+        """Rebuild the dialog so its controls show the current values
         (after a change made somewhere else, e.g. the right-click menu)."""
 
-        if self.settings_window is not None:
-            self.settings_window.get_content().set_content(
+        if self.settings_dialog is not None:
+            self.settings_dialog.get_child().set_content(
                 self.build_settings_page(self.build_settings_controls())
             )
             self.update_row_sensitivity()
-            return
-
-        showing = self.settings_split.get_show_sidebar()
-        self.settings_split.set_sidebar(
-            self.build_settings_sidebar(self.build_settings_controls())
-        )
-        self.settings_split.set_show_sidebar(showing)
-        self.update_row_sensitivity()
 
     def schedule_save(self, *args):
 
@@ -903,9 +883,26 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         if self.background_mode == "transparent":
             return None
 
+        if self.background_mode == "dark":
+            return BACKGROUND_DARK_RGB
+
+        if self.background_mode == "light":
+            return BACKGROUND_LIGHT_RGB
+
         if self.background_mode == "main":
-            # Its darkest color, darker still so traces stay readable.
-            return tuple(c * 0.55 for c in palette_color("main", 0.0))
+            if getattr(self, "main_bg_plain", False):
+                if Adw.StyleManager.get_default().get_dark():
+                    return (0.05, 0.05, 0.06)
+                return (0.93, 0.93, 0.94)
+            base = palette_color("main", 0.0)
+            if Adw.StyleManager.get_default().get_dark():
+                # Dark mode: its darkest color, darker still so traces stay readable.
+                return tuple(c * 0.55 for c in base)
+            # Light mode: light base with a stronger tint from the palette.
+            return tuple(0.80 + c * 0.16 for c in base)
+
+        if self.background_mode == "system":
+            return self.theme_background_rgb()
 
         color = self.background_color
         return (color.red, color.green, color.blue)
@@ -939,9 +936,9 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         # Queried at every draw: Adw.StyleManager already reflects the
         # app's Light/Dark/Follow System choice.
         if Adw.StyleManager.get_default().get_dark():
-            return (0.05, 0.05, 0.06)
+            return BACKGROUND_DARK_RGB
 
-        return (0.90, 0.90, 0.91)
+        return BACKGROUND_LIGHT_RGB
 
     def canvas_foreground_rgba(self, alpha):
 
@@ -1027,12 +1024,26 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
         self.draw_with_colors(area, cr, width, height)
 
+    def uses_main_colors(self):
+        """Whether anything in this window takes colors from the main
+        visualizer: the Match slider, or any setting set to "Main
+        Visualizer" (background, peak hold, ...), including the main
+        window's background sync, which sets background_mode itself.
+        The main window only samples the frame while something does."""
+
+        if getattr(self, "color_sync", 0) > 0:
+            return True
+
+        return any(getattr(self, name, None) == "main" for name in SAVED_SETTINGS)
+
     def draw_with_colors(self, area, cr, width, height):
 
         if self.color_sync <= 0 and not self.reverse_colors and self.color_mode != "gradient":
             self.color_signature = None
             self.draw_kind(area, cr, width, height)
             return
+
+        prior_override = self._color_mode_override
 
         # Swap in the matched/reversed colors for this frame only, so
         # the saved settings and controls keep the user's own choices.
@@ -1041,10 +1052,9 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         try:
             self.draw_kind(area, cr, width, height)
         finally:
+            self._color_mode_override = prior_override
             for name, value in saved.items():
-                if name == "color_mode":
-                    self._color_mode_override = None
-                else:
+                if name != "color_mode":
                     setattr(self, name, value)
 
     def sync_blend(self, rgb, target):
@@ -1085,6 +1095,8 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
     def mode_color(self, level):
         """Trace/bar color at 0..1 for the current non-solid Color Mode."""
 
+        if self.reverse_colors:
+            level = 1.0 - level
         return palette_color(self.color_mode, level)
 
     def rounded_rect_path(self, cr, x, y, w, h, r):
@@ -1171,6 +1183,13 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
             self.remove_action(action_name)
 
         self.run_dispose()
+
+        # Clean up any per-window palette entries that might have been
+        # missed if the close path bypassed the normal cleanup.
+        for key in list(getattr(self, "effective_signatures", {})):
+            PALETTE_STOPS.pop(key, None)
+            _PALETTE_LUTS.pop(key, None)
+
         self.__dict__.clear()
 
         return False

@@ -2,36 +2,12 @@
 
 ## Urgent
 
-- [ ] **PERF**: Spectrogram aux window (aux_window.py) reported to
-      cause lag - not yet fixed, but a likely cause is already visible
-      from the code: `render_spectrogram` redraws its *entire* history
-      (up to `SPECTROGRAM_COLUMNS` = 200 columns x `num_bars` bars,
-      12,800 rectangle fills at the default settings, more with a
-      higher bar count) on every single `on_draw`, and `on_draw` fires
-      on every `push_audio()` call - which is every audio chunk
-      forwarded from `window.py`'s `forward_audio_to_aux_windows`
-      (tens of times/sec while audio plays, the same delivery rate
-      noted elsewhere in this file for the main webview audio bridge),
-      not just when `update_spectrogram_columns` actually appends a
-      *new* column (throttled separately, to `SPECTROGRAM_FRAME_INTERVAL`
-      = every 50ms). So ~199 of every 200 redraws re-fill columns that
-      haven't changed since the last frame, for no visible benefit -
-      only the newest column ever actually differs between two
-      consecutive draws at the current 50ms column rate. Likely fix:
-      cache the already-drawn history to an offscreen Cairo
-      `ImageSurface`/`cairo.Group` and blit-plus-append instead of
-      redrawing from scratch each time, or throttle `queue_draw`
-      itself (in `push_audio`) to the same 50ms cadence for this kind
-      specifically rather than firing on every audio chunk. The pure-
-      Python FFT (`fft`, radix-2 Cooley-Tukey on `FFT_SIZE` = 2048
-      samples, no numpy) is already correctly throttled to the 50ms
-      column rate and is a secondary suspect at most - worth
-      profiling rather than assuming, but the redraw path above is the
-      more obviously wasteful one from a straight code read. Also
-      worth checking: whether having Spectrum *and* Spectrogram open
-      at once doubles FFT cost for no reason, since each keeps its own
-      separate `spectrum_buffer`/FFT call with no sharing between
-      windows.
+- [x] **PERF (resolved 2026-11-28)**: Spectrogram lag — fixed by caching the
+      drawn history to an offscreen image (`update_spectrogram_image`: one pixel
+      per cell, newest column appended) instead of re-filling ~12,800 rects every
+      frame. The FFT is already throttled to the 50ms column rate; the
+      spectrum+spectrogram "double FFT" question is minor (each FFT is throttled
+      and cheap at FFT_SIZE 2048).
 - [ ] **BUG**: In fullscreen, if the mouse cursor comes to rest over
       the window (rather than moving off it or leaving entirely), the
       toolbar/cursor never auto-hides. Reported by the user, not yet
@@ -114,6 +90,53 @@
 
 ### Requested 2026-11-25
 
+- [ ] Use the collapsible expander row (`Adw.ExpanderRow`) for progressive
+      disclosure in the *main window's* settings too, matching the mini
+      visualizers' settings dialogs (`mini_viz_settings.py`). Candidates:
+      the Visualizers > Background group (where "Apply to Backgrounds"
+      reveals the sync controls) and any Preferences row whose children
+      depend on a parent toggle. Keeps one consistent disclosure pattern
+      app-wide instead of a separate show/hide style in window.py.
+
+- [ ] Restore X Scale / Y Scale for the X-Y and Vector scopes (dropped in
+      the declarative migration). The attrs `scope_scale_x`/`scope_scale_y`
+      are still read by the render code but have no settings row; add a
+      Scale (0.25–3.0, default 1.0) to `xy_scope_settings` and
+      `vectorscope_settings`. Part of the "restore dropped options" pass.
+
+- [ ] Move the Peak meter's "Hold Line Thickness" (`peak_line_thickness`)
+      out of Display into the Peak Hold section — it only affects the hold
+      marker, and only when Peak Hold is on.
+
+- [ ] Peak Hold's "Style" (Line/Outline/Filled) only applies to LED-style
+      meters, so it does nothing on the Peak meter or bar/needle VU. Hide
+      it except when VU/Spectrum are in LED mode (or drop it to a single
+      line style).
+
+- [ ] Peak meter "Reverse Colors" doesn't work — the shared `reverse_colors`
+      toggle has no effect on the Peak meter (investigate why; likely the
+      peak rendering path never reads `reverse_colors`).
+
+- [ ] Review the Color Style group's organization and its show/hide
+      (appearing) patterns across *all* mini-visualizers for consistency —
+      which sub-settings appear for each style (solid/classic/gradient),
+      and whether the grouping reads the same in every kind.
+
+- [ ] Restore the Pipes per-band color pickers (`pipes_band_colors`, a list
+      of four Gdk.RGBA) — needs a list-aware color descriptor (or splitting
+      into four attrs), since the current `Color` setting only sets a whole
+      attribute.
+
+- [ ] With the main visualizer off (menu > Main Visualizer), the window
+      should act like an ordinary window, since there's nothing to show:
+      - the title bar drops the preset name. Likely: build_window_title()
+        returns just "Melange" when main_visualizer_on is False (same as
+        Show Preset Name in Title off), and main_visualizer_changed()
+        refreshes the title;
+      - the fullscreen button is disabled (and F11 does nothing);
+      - the title bar stays put instead of auto-hiding (no
+        hide_toolbar / pointer-hide while off), and Hide Controls is
+        unavailable.
 - [ ] Sort (or filter) presets by colour? - requested idea, not
       designed. Melange only learns a preset's colours by playing it, so
       options: record each preset's sampled palette (the 32x32 frame
@@ -1600,19 +1623,76 @@
       playlist references presets this install doesn't have (bundled
       pack differences, or a preset that was only ever a locally-
       loaded file elsewhere) - not attempted here.
-- [ ] Mini Visualizer efficiency - originally reported just about
-      Spectrogram ("make spectrogram more efficient, it causes lag"),
-      broadened on request to the mini visualizers generally ("make
-      the miniviz graphics more efficient, they cause lag"). Not yet
-      investigated for any of them - no profiling done, nothing
-      confirmed as the actual cause. Likely candidates given how every
-      aux window's audio path works: each window running its own
-      independent FFT per draw (see the "share FFT" idea already
-      logged above - real duplicated work across every currently-open
-      window, not just Spectrogram) and/or per-kind bookkeeping like
-      update_spectrogram_columns' column history. Needs picking one
-      concrete case to profile first (which window(s), what the actual
-      per-frame cost is) rather than guessing at a fix blind.
+- [x] **Done 2026-12-01 (branch `perf/miniviz-cpu`):** Mini Visualizer
+      efficiency - originally reported just about Spectrogram ("make
+      spectrogram more efficient, it causes lag"), broadened on request
+      to the mini visualizers generally ("make the miniviz graphics
+      more efficient, they cause lag"). Profiled first with the new
+      `tools/headless-tests/perf.py` headless harness (per-kind
+      push/draw/tick costs, suspect settings variants, Match mode with
+      palette updates, cProfile attribution) - baseline, findings and
+      the prioritized fix list live in
+      `docs/mini-viz-cpu-efficiency.md`. The confirmed "when" it burns
+      CPU: rainbow modes' one-stroke-per-point drawing (worst:
+      Oscilloscope Rainbow + 2048-pt Time Base, 15.6-19.8 ms/frame ≈
+      59% of a core), Match + a fast Color Sampling Rate re-rendering
+      the whole 3D surface on every palette update (Waterfall at the
+      0.05 s setting ≈ 38% of a core), and window.py's shared FFT
+      computed per chunk (~9% of a core) whenever *any* aux window is
+      open even when nothing uses it. Fixes, all measured before/after
+      in the doc: run-merged rainbow strokes (Oscilloscope 15.6 →
+      6.4 ms, X-Y/Vector/Spectrum rainbow ~2x), colors-once-per-frame
+      for Spectrum LED, the shared FFT gated to spectral windows with
+      neutral gain, Match palette updates throttled to the 3D row
+      cadence instead of forcing immediate re-renders, a no-op gate
+      for static-scene palette updates, and push_audio reusing the
+      forwarder's mono mix (no per-window re-mix or FFT_SIZE list
+      copy; per-chunk bookkeeping 15x cheaper). Verified with the new
+      `tools/headless-tests/drawfuzz.py` (51/51: every kind at extreme
+      settings through the new code paths) and a full re-profile;
+      headless `auxfuzz.py` could not run - see the new TODO below.
+- [x] **Done 2026-12-13 (branch `perf/app-efficiency`):** App
+      efficiency, second pass - the main window, audio path, color
+      sampling, the 3D kinds, the FFT and memory. Review, baseline and
+      plan in `docs/app-efficiency-plan.md`; measured with an
+      old-vs-new A/B of `perf.py` in one session (unchanged code
+      within +-3%). Fixes: pactl subscribe filter no longer matches
+      sink-input events (every volume/track/stream change in any app
+      ran 2-3 blocking pactl calls on the main thread) and its query
+      now runs on a worker thread; main visualizer Framerate defaults
+      to 60 instead of Uncapped; the main frame is only sampled for
+      colors (GPU blit + blocking glReadPixels + palette math) while
+      something uses them; the pause snapshot is freed on unpause;
+      FFT in C via libgstfft/ctypes (1.4 -> 0.26 ms, same output);
+      Waterfall outlines non-antialiased + inline projection + surface
+      reuse (11.4 -> 4.7 ms per row); Terrain inline projection +
+      surface reuse (7.1 -> 4.0 ms); Spectrum 3.0 -> 1.8 ms;
+      Spectrogram column 1.6 -> 0.44 ms; Mirror Reflection renders
+      once; the preset browser builds tree nodes on expand (9,984 ->
+      10 at startup, ~30k fewer Python objects, RSS ~-10 MB).
+      Verified: new `efficiency.py` (21/21), drawfuzz 51/51, leaks
+      9/9, np_follows 12/12, old-vs-new pixel comparison (Terrain,
+      untextured Waterfall and Mirror Reflection pixel-identical).
+      Not done: silence gate (behavior change, needs a decision),
+      compact zip index (~3-4 MB, not worth replacing stdlib code).
+- [ ] colors.py and bg.py are stale too: colors.py drives
+      `settings_split` (hangs like auxfuzz.py), bg.py expects 3
+      background choices and the old default (there are 6 now,
+      default System Theme). Found during the app-efficiency pass.
+- [ ] `pactl subscribe` outlives Melange when Melange is killed (the
+      sandbox stays up holding it); headless test runs left several
+      behind. A PR_SET_PDEATHSIG for the child would fix it.
+- [ ] auxfuzz.py (and toggle.py's settings-button checks) are stale
+      against the current settings UI - they drive the old settings
+      *sidebar* API (`settings_split`, `settings_button.set_active`,
+      both removed by the settings-dialog migration in 723c0c4) and
+      auxfuzz dies silently on its first kind: its excepthook appends
+      the exception to a list but the killed timeout callback chain
+      means the final dump never prints, so it presents as a hang
+      ("START vu" forever). Discovered while verifying the mini-viz
+      perf work; drawfuzz.py covers the draw paths until this is
+      rewritten for the dialog UI (settings_button is now a plain
+      Gtk.Button whose click opens an Adw.Dialog).
 - [x] Peak Hold Color - requested ("customize peak hold color too").
       New shared setting (peak_hold_color_custom/peak_hold_color,
       alongside the existing shared peak_hold_seconds/

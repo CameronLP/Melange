@@ -17,11 +17,18 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# TODO: organization, simplify, and harmonize mini viz settings.
+# The per-kind settings (build_settings_controls, build_extra_controls,
+# build_color_controls, build_shared_controls) have grown organically and
+# duplicate logic. Split into declarative specs per kind, consistent row
+# builders, and a single settings page assembler.
+
 import colorsys
 import json
 from pathlib import Path
 import math
 import cmath
+import ctypes
 import random
 import time
 from collections import deque
@@ -51,6 +58,7 @@ from melange.mini_visualizer_base import (
     PALETTE_CHOICES,
     PALETTE_STOPS,
     PEAK_HOLD_COLOR_CHOICES,
+    PEAK_HOLD_TINT_CHOICES,
     SAVED_SETTINGS,
     STYLE_CHOICES,
     VIEW_DEFAULTS,
@@ -197,7 +205,22 @@ VU_STYLE_CHOICES = [
     ("needle", "Needle"),
 ]
 
-SPECTRUM_STYLE_CHOICES = [("bars", "Bars"), ("smooth", "Smooth")]
+SPECTRUM_STYLE_CHOICES = [
+    ("bars", "Bars"),
+    ("smooth", "Smooth"),
+    ("led", "LED Segments"),
+]
+
+SPECTRUM_GRADIENT_CHOICES = [
+    ("vertical", "Vertical"),
+    ("lengthwise", "Lengthwise"),
+]
+
+LED_PEAK_STYLE_CHOICES = [
+    ("line", "Line"),
+    ("outline", "Outline"),
+    ("filled", "Filled"),
+]
 
 # How many past frames the spectrogram keeps on screen at once, and
 # how far apart (in wall-clock time) those frames are taken - a new
@@ -257,6 +280,38 @@ VU_GAIN = 1.8
 # imperceptible for a passive visualizer, unlike the main audio path).
 FFT_SIZE = 2048
 
+# Rainbow/per-point-colored traces quantize the per-point palette level
+# down to this many steps and stroke each same-color *run* as one path,
+# instead of one stroke() per point - 2048 per frame on Oscilloscope
+# with Time Base maxed, which profiled at 15-20ms/frame (see
+# docs/mini-viz-cpu-efficiency.md), nearly all of it per-segment
+# stroke() overhead. 64 steps across the level range is finer than the
+# banding a moving trace can show; the palette LUTs are 256-1024
+# steps, so runs still read as a smooth gradient. Oscilloscope's
+# "vertical" gradient direction (color by amplitude, not position)
+# can change bucket between adjacent points, degrading runs back to
+# single segments - the same cost as before the change, never worse.
+RAINBOW_RUN_STEPS = 64
+
+
+def rainbow_run_key(level):
+    """0..1 level -> quantized run bucket (0..RAINBOW_RUN_STEPS)."""
+
+    return min(RAINBOW_RUN_STEPS, int(max(0.0, min(1.0, level)) * RAINBOW_RUN_STEPS))
+
+
+def rainbow_run_level(key):
+    """Run bucket -> the representative level its color is drawn at."""
+
+    return min(1.0, key / RAINBOW_RUN_STEPS)
+
+
+# The kinds whose drawing reads the spectrum FFT (see push_audio and
+# window.py's forward_audio_to_aux_windows - the shared mono mix/FFT is
+# only maintained while at least one of these is open with neutral
+# gain).
+SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
+
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
 # neighboring bins that a hard-edged buffer would otherwise cause).
@@ -277,29 +332,12 @@ def random_bounce_color():
 # Every aux window is handed the very same left/right list objects per
 # audio chunk (window.py forward_audio_to_aux_windows), and VU, DVD and
 # Pipes each took the RMS of both on every draw - so the last few
-# results are remembered by list identity. The list itself is kept in
-# the cache entry, so an id can't be reused while it's cached.
-_rms_cache = {}
-
-
 def rms(samples):
 
     if not samples:
         return 0.0
 
-    cached = _rms_cache.get(id(samples))
-
-    if cached is not None and cached[0] is samples:
-        return cached[1]
-
-    value = math.sqrt(sum(s * s for s in samples) / len(samples))
-
-    if len(_rms_cache) >= 8:
-        _rms_cache.clear()
-
-    _rms_cache[id(samples)] = (samples, value)
-
-    return value
+    return math.sqrt(sum(s * s for s in samples) / len(samples))
 
 
 # Bit-reversal permutation and twiddle factors per FFT length, built
@@ -377,25 +415,67 @@ def real_fft_magnitudes(samples):
     return magnitudes
 
 
-# Every FFT-based aux window (Spectrum, Spectrogram, Terrain,
-# Waterfall, Pipes) keeps its own copy of the same last FFT_SIZE mono
-# samples and used to run its own FFT on them - identical work, once
-# per open window. This memoizes on the buffer's contents, so however
-# many windows are open, each new piece of audio is analysed once.
-# The returned list is shared: callers must treat it as read-only.
-_magnitude_cache = [None, None]
+# GStreamer's own C FFT (libgstfft, in every GNOME runtime), through
+# ctypes: (gst_fft_f32_fft, handle, input floats, output floats), or
+# False if it can't be loaded - the pure-Python FFT above is then used.
+# Same transform, window and scale as real_fft_magnitudes (unnormalized
+# forward FFT; matches it to ~2e-5 relative in float32), ~4x faster
+# per call; the remaining cost is the Python-side windowing and
+# magnitudes. The shared FFT runs once per audio chunk (~24/s) while a
+# spectral mini visualizer is open.
+_GST_FFT = None
+
+
+def _gst_fft():
+
+    global _GST_FFT
+
+    if _GST_FFT is None:
+        try:
+            lib = ctypes.CDLL("libgstfft-1.0.so.0")
+            lib.gst_fft_f32_new.restype = ctypes.c_void_p
+            lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
+            lib.gst_fft_f32_fft.restype = None
+            lib.gst_fft_f32_fft.argtypes = [ctypes.c_void_p] * 3
+
+            handle = lib.gst_fft_f32_new(FFT_SIZE, False)
+
+            if not handle:
+                raise OSError("gst_fft_f32_new failed")
+
+            _GST_FFT = (
+                lib.gst_fft_f32_fft,
+                handle,
+                (ctypes.c_float * FFT_SIZE)(),
+                # FFT_SIZE / 2 + 1 complex results, as float pairs.
+                (ctypes.c_float * (FFT_SIZE + 2))(),
+            )
+        except (OSError, AttributeError) as error:
+            print("Mini visualizers: libgstfft unavailable, using the Python FFT:", error)
+            _GST_FFT = False
+
+    return _GST_FFT
 
 
 def spectrum_magnitudes(buffer):
 
-    key = tuple(buffer)
+    if len(buffer) != FFT_SIZE:
+        raise ValueError(
+            f"spectrum_magnitudes expects exactly {FFT_SIZE} samples, got {len(buffer)}"
+        )
 
-    if key != _magnitude_cache[0]:
-        windowed = [s * w for s, w in zip(key, _HANN_WINDOW)]
-        _magnitude_cache[0] = key
-        _magnitude_cache[1] = real_fft_magnitudes(windowed)
+    windowed = [s * w for s, w in zip(buffer, _HANN_WINDOW)]
+    fft = _gst_fft()
 
-    return _magnitude_cache[1]
+    if not fft:
+        return real_fft_magnitudes(windowed)
+
+    run, handle, time_data, freq_data = fft
+    time_data[:] = windowed
+    run(handle, time_data, freq_data)
+    pairs = freq_data[:FFT_SIZE]
+
+    return list(map(math.hypot, pairs[0::2], pairs[1::2]))
 
 
 class AuxVisualizerWindow(MiniVisualizerWindow):
@@ -477,7 +557,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # *_palette). color_mode is what the drawing code reads - see
         # the property below.
         self._color_mode_override = None
-        self.color_style = "classic" if kind in ("vu", "peak") else "solid"
+        self.color_style = "classic" if kind in ("vu", "peak", "spectrum") else "solid"
         self.line_gradient = "rainbow"
         self.line_color_lo = Gdk.RGBA()
         self.line_color_lo.parse("#1a3cff")
@@ -485,7 +565,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.line_color_hi.parse("#ff3cc8")
 
         # Shared settings (every kind) - see build_shared_controls.
-        self.background_mode = "custom"
+        self.background_mode = "system"
+        self.main_bg_plain = False
         self.background_color = Gdk.RGBA()
         # Starts as the theme's canvas shade (DVD: its near-black).
         if kind == "dvd":
@@ -495,7 +576,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
             self.background_color.alpha = 1.0
         self.gain = 1.0
-        self.frame_rate_cap = 0
+        self._shared_magnitudes = None
+        self._dirty_timer = None
+        self.frame_rate_cap = 30
         self.last_draw_queued = 0.0
         self.compact_mode = False
 
@@ -529,8 +612,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # Terrain/Waterfall can turn slowly on their own, like Pipes.
         self.terrain_auto_rotate = False
         self.terrain_rotate_speed = 6.0
+        self.terrain_rotate_direction = 1
         self.waterfall_auto_rotate = False
         self.waterfall_rotate_speed = 6.0
+        self.waterfall_rotate_direction = 1
         self.view_dragging = False
         self.last_auto_rotate_time = None
         self.view_hint_shown = False
@@ -545,7 +630,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.settings_rows = {}
         self.row_subtitles = {}
-        self.settings_window = None
+        self.settings_dialog = None
         self.zoom_scale = None
         self.context_menu = None
         self.xy_line_width = 1.0
@@ -577,6 +662,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # replacing it, so 1.0 (default) looks identical to before
         # this setting existed.
         self.scope_zoom = 1.0
+        self.scope_scale_x = 1.0
+        self.scope_scale_y = 1.0
 
         self.num_bars = 24
         self.decay = 0.85
@@ -611,8 +698,11 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # (draw_vu_needle) - all three read the same underlying
         # vu_left/vu_right ballistics (draw_vu_meter), just rendered
         # differently.
-        self.vu_style = "bars"
+        self.vu_style = "led"
         self.vu_segments = 15
+        self.vu_height_scale = 1.0
+        self.vu_yellow_zone = 0.7
+        self.vu_red_zone = 0.9
 
         # DVD Bounce state. Position/velocity are in the drawing
         # area's own pixel space and only meaningful once it has a
@@ -665,10 +755,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # main window's (the settings sidebar opens on the right). The
         # sidebar itself is built at the end of __init__: its controls
         # read kind-specific state assigned further down. Bound both
-        # ways to show-sidebar there; the sidebar's own header has a
-        # matching toggle to close it.
-        self.settings_button = Gtk.ToggleButton(
-            icon_name="sidebar-show-right-symbolic",
+        self.settings_button = Gtk.Button(
+            icon_name="applications-system-symbolic",
             tooltip_text="Settings"
         )
         self.header.pack_end(self.settings_button)
@@ -690,33 +778,16 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.toolbar_view.set_content(content_overlay)
 
         # Settings slide in from the right over the visualizer (always
-        # the overlay/collapsed form - these windows are small). It
-        # replaced a popover that was often taller than the window
-        # itself (Pipes: ~860px in a 360px window) and whose
-        # click-outside dismissal fought with the dropdowns and color
-        # pickers inside it. Clicking the visualizer or Esc closes it.
-        self.settings_split = Adw.OverlaySplitView(
-            collapsed=True,
-            sidebar_position=Gtk.PackType.END,
-            min_sidebar_width=100,
-            max_sidebar_width=320,
-            sidebar_width_fraction=0.6,
-            enable_show_gesture=False,
-        )
-        self.settings_split.set_content(self.toolbar_view)
-
-        self.set_content(self.settings_split)
+        self.set_content(self.toolbar_view)
 
         # Narrow windows: drop the title text (it's what kept the header
         # 240px wide), then the fullscreen button (F11 still works).
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 280px"))
         narrow.add_setter(self.header, "show-title", False)
-        narrow.add_setter(self.settings_split, "sidebar-width-fraction", 1.0)
         self.add_breakpoint(narrow)
 
         very_narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 150px"))
         very_narrow.add_setter(self.header, "show-title", False)
-        very_narrow.add_setter(self.settings_split, "sidebar-width-fraction", 1.0)
         very_narrow.add_setter(self.fullscreen_button, "visible", False)
         self.add_breakpoint(very_narrow)
 
@@ -802,7 +873,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # Pointer disappears after a moment's stillness in fullscreen.
         self.cursor_hider = FullscreenCursorHider(
             self,
-            may_hide=lambda: not self.settings_split.get_show_sidebar(),
+            may_hide=lambda: self.settings_dialog is None,
             on_hide=lambda: self.drawing_area.set_cursor(None),
             on_show=self.update_view_cursor
         )
@@ -830,24 +901,16 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # VU Meter lagging peak-hold caps (Bars/LED styles - Needle
         # has no natural "hold line" the way a real analog dial
-        # doesn't either) - same update_peak_hold/peak_hold_seconds
-        # generic logic Peak Meter and Spectrum's own hold markers
-        # already reuse.
-        self.vu_peak_hold = True
+        # Shared peak-hold state (lagging caps for VU / Spectrum /
+        # Peak Meter). Each kind keeps its own hold values per-channel
+        # or per-bar, but the toggle, style, and seconds are unified.
+        self.peak_hold = True
+        self.peak_hold_style = "line"
         self.vu_hold_left = 0.0
         self.vu_hold_right = 0.0
         self.vu_hold_left_time = 0.0
         self.vu_hold_right_time = 0.0
 
-        # Spectrum-only lagging peak caps - a small marker above each
-        # bar that jumps to a new peak instantly then falls back down
-        # on its own, the classic hardware EQ "peak indicator" look.
-        # Reuses update_peak_hold/peak_hold_seconds, the same generic
-        # peak-hold logic and settings field the Peak Meter window
-        # already has (each window instance keeps its own copy of
-        # peak_hold_seconds, so adjusting it here doesn't touch a Peak
-        # Meter window's own value).
-        self.spectrum_peak_hold = True
         self.spectrum_bar_holds = []
         self.spectrum_bar_hold_times = []
 
@@ -856,8 +919,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # rectangles (render_spectrum_bars) - same underlying data
         # either way, just a different render function selected at
         # draw time (on_draw).
-        self.spectrum_style = "bars"
+        self.spectrum_style = "led"
+        self.spectrum_gradient_direction = "vertical"
+        self.spectrum_led_segments = 28
         self.spectrum_height_scale = 1.0
+        self.spectrum_yellow_zone = 0.7
+        self.spectrum_red_zone = 0.9
 
         # Peak Meter state - deliberately separate from vu_left/right
         # above rather than reusing them: a peak meter tracks the true
@@ -880,15 +947,25 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # hold marker on VU Meter/Peak Meter/Spectrum, unchanged unless
         # the user opts into a fixed custom color instead.
         self.peak_hold_color_mode = "auto"
+        # Peak Color default: reuse the meter's own segment color (the
+        # pre-migration "automatic" look) unless the user opts into a
+        # fixed white/custom/main color instead.
+        self.peak_hold_tint = "meter"
+        self.peak_line_thickness = 1.0
+        self.vu_led_thickness = 1.0
+        self.spectrum_led_thickness = 1.0
         self.peak_hold_color = Gdk.RGBA()
-        self.peak_hold_color.parse("#ffffff")
+        self.peak_hold_color.parse("#ff3333")
 
         # Rolling mono buffer feeding the spectrum FFT - audio chunks
         # arrive at whatever size GStreamer hands over (see
         # window.py's on_audio_sample), not necessarily FFT_SIZE, so
         # this keeps the most recent FFT_SIZE samples across calls
         # rather than requiring one chunk to be exactly that long.
-        self.spectrum_buffer = []
+        # A deque(maxlen=...) rather than a re-sliced list: extend()
+        # drops the oldest on its own, no 2048-element copy per chunk
+        # per window (see docs/mini-viz-cpu-efficiency.md).
+        self.spectrum_buffer = deque(maxlen=FFT_SIZE)
 
         # Spectrogram-only: one entry per column already drawn (each a
         # list of per-bar levels), oldest first - newest column is
@@ -920,6 +997,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.terrain_rotate_start = (self.terrain_azimuth, self.terrain_elevation)
         self.terrain_surface = None
         self.terrain_dirty = True
+        # Color-only changes (a Match palette update) don't force an
+        # immediate full re-render: they mark the colors stale, and
+        # draw_terrain picks them up no more often than the row
+        # cadence (TERRAIN_FRAME_INTERVAL) - see apply_effective_colors
+        # and docs/mini-viz-cpu-efficiency.md.
+        self.terrain_colors_stale = False
+        self.terrain_render_time = 0.0
         self.terrain_zoom = 1.0
         self.terrain_show_axes = False
 
@@ -952,6 +1036,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         )
         self.waterfall_surface = None
         self.waterfall_dirty = True
+        # Same color-stale throttle as Terrain above (Match palette
+        # updates re-render at most once per WATERFALL_FRAME_INTERVAL).
+        self.waterfall_colors_stale = False
+        self.waterfall_render_time = 0.0
         self.waterfall_color_lo = Gdk.RGBA()
         self.waterfall_color_lo.parse("#000000")
         self.waterfall_color_hi = Gdk.RGBA()
@@ -1029,6 +1117,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # current value rather than resetting anything.
         self.pipes_auto_rotate = True
         self.pipes_rotate_speed = 6.0
+        self.pipes_rotate_direction = 1
         self.pipes_dragging = False
 
         # Beat-triggered pipe burst - a rolling-average energy-jump
@@ -1083,6 +1172,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.scope_right = deque(maxlen=SCOPE_BUFFER_SAMPLES)
         self.scope_time_base = SCOPE_DEFAULT_TIME_BASE
         self.scope_trigger = True
+        self.scope_gradient_direction = "lengthwise"
 
         # Vector Scope (goniometer) - vector_surface is an offscreen
         # Cairo ImageSurface accumulating a fading trail across frames
@@ -1129,16 +1219,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         }
         self.load_saved_settings()
 
-        self.settings_split.set_sidebar(
-            self.build_settings_sidebar(self.build_settings_controls())
-        )
-
         self.setup_extra_controls()
-
-        self.settings_split.connect("notify::show-sidebar", self.on_show_sidebar_changed)
 
         # Size changes are saved too (not while maximized/fullscreen).
         self.connect("notify::default-width", self.schedule_save)
+        self.connect("notify::default-width", self.on_size_check_dialog)
+        self.connect("notify::default-height", self.on_size_check_dialog)
 
         # X-Y / Vector Scope: Maintain Aspect Ratio also keeps the
         # window square - snapped once a resize settles, since GNOME
@@ -1150,1648 +1236,61 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.connect("notify::default-height", self.schedule_square_snap)
             self.connect("notify::fullscreened", self.schedule_square_snap)
         self.connect("notify::default-height", self.schedule_save)
-        self.settings_button.bind_property(
-            "active", self.settings_split, "show-sidebar",
-            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE
-        )
+        self.settings_button.connect("clicked", self.on_settings_button_clicked)
 
     # Builds every control for this kind as a plain list of
     # [Label, control...] row boxes (or bare buttons);
-    # build_settings_sidebar turns those into libadwaita rows.
+    # build_settings_page turns those into libadwaita rows.
     def build_settings_controls(self):
+        """Legacy manual settings builder — replaced by declarative system.
 
+        The new renderer in mini_visualizer_base.py builds directly from
+        kind_settings.py descriptors, so this method is never used for
+        its widgets. It returns an empty box so old callers don't break.
+        """
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_margin_start(10)
-        box.set_margin_end(10)
-        box.set_margin_top(10)
-        box.set_margin_bottom(10)
-
-        if self.kind in (
-            "xy", "spectrum", "vu", "peak", "oscilloscope", "vectorscope"
-        ):
-
-            color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            color_label = Gtk.Label(label="Color", xalign=0, hexpand=True)
-            color_row.append(color_label)
-
-            color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            color_button.set_rgba(self.color)
-
-            color_button.connect(
-                "notify::rgba",
-                self.on_color_changed
-            )
-
-            color_row.append(color_button)
-            box.append(color_row)
-
-
-        if self.kind == "vu":
-
-            style_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            style_label = Gtk.Label(label="Style", xalign=0, hexpand=True)
-            style_row.append(style_label)
-
-            style_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in VU_STYLE_CHOICES]
-            )
-
-            current_style_index = next(
-                (
-                    i for i, (key, _) in enumerate(VU_STYLE_CHOICES)
-                    if key == self.vu_style
-                ),
-                0
-            )
-            style_dropdown.set_selected(current_style_index)
-
-            style_dropdown.connect(
-                "notify::selected",
-                self.on_vu_style_changed
-            )
-
-            style_row.append(style_dropdown)
-            box.append(style_row)
-
-            vu_hold_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            vu_hold_label = Gtk.Label(label="Peak Hold", xalign=0, hexpand=True)
-            vu_hold_row.append(vu_hold_label)
-
-            vu_hold_switch = Gtk.Switch()
-            vu_hold_switch.set_active(self.vu_peak_hold)
-            vu_hold_switch.set_valign(Gtk.Align.CENTER)
-
-            vu_hold_switch.connect(
-                "notify::active",
-                self.on_vu_peak_hold_changed
-            )
-
-            vu_hold_row.append(vu_hold_switch)
-            box.append(vu_hold_row)
-
-            segments_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            segments_label = Gtk.Label(
-                label="LED Segments", xalign=0, hexpand=True
-            )
-            segments_row.append(segments_label)
-
-            segments_spin = Gtk.SpinButton.new_with_range(4, 30, 1)
-            segments_spin.set_value(self.vu_segments)
-
-            segments_spin.connect(
-                "value-changed",
-                self.on_vu_segments_changed
-            )
-
-            segments_row.append(segments_spin)
-            box.append(segments_row)
-
-        if self.kind in ("spectrum", "spectrogram", "terrain", "waterfall"):
-
-            bars_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            bars_label = Gtk.Label(
-                label={
-                    "spectrum": "Bars",
-                    "spectrogram": "Frequency Bins",
-                    "terrain": "Ridge Points",
-                    "waterfall": "Frequency Bins",
-                }[self.kind],
-                xalign=0,
-                hexpand=True
-            )
-            bars_row.append(bars_label)
-
-            bars_spin = Gtk.SpinButton.new_with_range(4, 64, 1)
-            bars_spin.set_value(self.num_bars)
-
-            bars_spin.connect(
-                "value-changed",
-                self.on_bars_changed
-            )
-
-            bars_row.append(bars_spin)
-            box.append(bars_row)
-
-        if self.kind == "terrain":
-
-            terrain_zoom_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            terrain_zoom_label = Gtk.Label(label="Zoom", xalign=0, hexpand=True)
-            terrain_zoom_row.append(terrain_zoom_label)
-
-            terrain_zoom_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.4, 3.0, 0.05
-            )
-            terrain_zoom_scale.set_value(self.terrain_zoom)
-            terrain_zoom_scale.set_size_request(120, -1)
-            terrain_zoom_scale.set_draw_value(False)
-
-            terrain_zoom_scale.connect(
-                "value-changed",
-                self.on_terrain_zoom_changed
-            )
-
-            terrain_zoom_row.append(terrain_zoom_scale)
-            box.append(terrain_zoom_row)
-
-            terrain_axes_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            terrain_axes_label = Gtk.Label(label="Show Axes", xalign=0, hexpand=True)
-            terrain_axes_row.append(terrain_axes_label)
-
-            terrain_axes_switch = Gtk.Switch()
-            terrain_axes_switch.set_active(self.terrain_show_axes)
-            terrain_axes_switch.set_valign(Gtk.Align.CENTER)
-
-            terrain_axes_switch.connect(
-                "notify::active",
-                self.on_terrain_show_axes_changed
-            )
-
-            terrain_axes_row.append(terrain_axes_switch)
-            box.append(terrain_axes_row)
-
-            reset_view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            reset_view_button = Gtk.Button(label="Reset View")
-            reset_view_button.set_hexpand(True)
-
-            reset_view_button.connect(
-                "clicked",
-                self.on_terrain_reset_view_clicked
-            )
-
-            reset_view_row.append(reset_view_button)
-            box.append(reset_view_row)
-
-        if self.kind == "waterfall":
-
-            waterfall_palette_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_palette_label = Gtk.Label(
-                label="Gradient", xalign=0, hexpand=True
-            )
-            waterfall_palette_row.append(waterfall_palette_label)
-
-            waterfall_palette_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in PALETTE_CHOICES]
-            )
-
-            current_waterfall_palette_index = next(
-                (
-                    i for i, (key, _) in enumerate(PALETTE_CHOICES)
-                    if key == self.waterfall_palette
-                ),
-                0
-            )
-            waterfall_palette_dropdown.set_selected(current_waterfall_palette_index)
-
-            waterfall_palette_dropdown.connect(
-                "notify::selected",
-                self.on_waterfall_palette_changed
-            )
-
-            waterfall_palette_row.append(waterfall_palette_dropdown)
-            box.append(waterfall_palette_row)
-
-            waterfall_textured_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_textured_label = Gtk.Label(
-                label="Textured", xalign=0, hexpand=True
-            )
-            waterfall_textured_row.append(waterfall_textured_label)
-
-            waterfall_textured_switch = Gtk.Switch()
-            waterfall_textured_switch.set_active(self.waterfall_textured)
-            waterfall_textured_switch.set_valign(Gtk.Align.CENTER)
-
-            waterfall_textured_switch.connect(
-                "notify::active",
-                self.on_waterfall_textured_changed
-            )
-
-            waterfall_textured_row.append(waterfall_textured_switch)
-            box.append(waterfall_textured_row)
-
-            waterfall_lo_color_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_lo_color_label = Gtk.Label(
-                label="Low Color", xalign=0, hexpand=True
-            )
-            waterfall_lo_color_row.append(waterfall_lo_color_label)
-
-            waterfall_lo_color_button = Gtk.ColorDialogButton(
-                dialog=Gtk.ColorDialog()
-            )
-            waterfall_lo_color_button.set_rgba(self.waterfall_color_lo)
-
-            waterfall_lo_color_button.connect(
-                "notify::rgba",
-                self.on_waterfall_color_lo_changed
-            )
-
-            waterfall_lo_color_row.append(waterfall_lo_color_button)
-            box.append(waterfall_lo_color_row)
-
-            waterfall_hi_color_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_hi_color_label = Gtk.Label(
-                label="High Color", xalign=0, hexpand=True
-            )
-            waterfall_hi_color_row.append(waterfall_hi_color_label)
-
-            waterfall_hi_color_button = Gtk.ColorDialogButton(
-                dialog=Gtk.ColorDialog()
-            )
-            waterfall_hi_color_button.set_rgba(self.waterfall_color_hi)
-
-            waterfall_hi_color_button.connect(
-                "notify::rgba",
-                self.on_waterfall_color_hi_changed
-            )
-
-            waterfall_hi_color_row.append(waterfall_hi_color_button)
-            box.append(waterfall_hi_color_row)
-
-            waterfall_ceiling_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_ceiling_label = Gtk.Label(
-                label="High Level", xalign=0, hexpand=True
-            )
-            waterfall_ceiling_row.append(waterfall_ceiling_label)
-
-            waterfall_ceiling_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.1, 1.0, 0.05
-            )
-            waterfall_ceiling_scale.set_value(self.waterfall_color_ceiling)
-            waterfall_ceiling_scale.set_size_request(120, -1)
-            waterfall_ceiling_scale.set_draw_value(False)
-
-            waterfall_ceiling_scale.connect(
-                "value-changed",
-                self.on_waterfall_color_ceiling_changed
-            )
-
-            waterfall_ceiling_row.append(waterfall_ceiling_scale)
-            box.append(waterfall_ceiling_row)
-
-            waterfall_reset_view_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_reset_view_button = Gtk.Button(label="Reset View")
-            waterfall_reset_view_button.set_hexpand(True)
-
-            waterfall_reset_view_button.connect(
-                "clicked",
-                self.on_waterfall_reset_view_clicked
-            )
-
-            waterfall_reset_view_row.append(waterfall_reset_view_button)
-            box.append(waterfall_reset_view_row)
-
-            waterfall_height_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_height_label = Gtk.Label(
-                label="Height", xalign=0, hexpand=True
-            )
-            waterfall_height_row.append(waterfall_height_label)
-
-            waterfall_height_scale_widget = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.0, 1.5, 0.05
-            )
-            waterfall_height_scale_widget.set_value(self.waterfall_height_scale)
-            waterfall_height_scale_widget.set_size_request(120, -1)
-            waterfall_height_scale_widget.set_draw_value(False)
-
-            waterfall_height_scale_widget.connect(
-                "value-changed",
-                self.on_waterfall_height_changed
-            )
-
-            waterfall_height_row.append(waterfall_height_scale_widget)
-            box.append(waterfall_height_row)
-
-            waterfall_zoom_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_zoom_label = Gtk.Label(label="Zoom", xalign=0, hexpand=True)
-            waterfall_zoom_row.append(waterfall_zoom_label)
-
-            waterfall_zoom_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.4, 3.0, 0.05
-            )
-            waterfall_zoom_scale.set_value(self.waterfall_zoom)
-            waterfall_zoom_scale.set_size_request(120, -1)
-            waterfall_zoom_scale.set_draw_value(False)
-
-            waterfall_zoom_scale.connect(
-                "value-changed",
-                self.on_waterfall_zoom_changed
-            )
-
-            waterfall_zoom_row.append(waterfall_zoom_scale)
-            box.append(waterfall_zoom_row)
-
-            waterfall_axes_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            waterfall_axes_label = Gtk.Label(
-                label="Show Axes", xalign=0, hexpand=True
-            )
-            waterfall_axes_row.append(waterfall_axes_label)
-
-            waterfall_axes_switch = Gtk.Switch()
-            waterfall_axes_switch.set_active(self.waterfall_show_axes)
-            waterfall_axes_switch.set_valign(Gtk.Align.CENTER)
-
-            waterfall_axes_switch.connect(
-                "notify::active",
-                self.on_waterfall_show_axes_changed
-            )
-
-            waterfall_axes_row.append(waterfall_axes_switch)
-            box.append(waterfall_axes_row)
-
-        if self.kind in ("vu", "spectrum", "peak"):
-
-            decay_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            decay_label = Gtk.Label(label="Decay", xalign=0, hexpand=True)
-            decay_row.append(decay_label)
-
-            decay_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.5, 0.98, 0.01
-            )
-            decay_scale.set_value(self.decay)
-            decay_scale.set_size_request(120, -1)
-            decay_scale.set_draw_value(False)
-
-            decay_scale.connect(
-                "value-changed",
-                self.on_decay_changed
-            )
-
-            decay_row.append(decay_scale)
-            box.append(decay_row)
-
-        if self.kind == "spectrum":
-
-            spectrum_style_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            spectrum_style_label = Gtk.Label(
-                label="Style", xalign=0, hexpand=True
-            )
-            spectrum_style_row.append(spectrum_style_label)
-
-            spectrum_style_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in SPECTRUM_STYLE_CHOICES]
-            )
-
-            current_spectrum_style_index = next(
-                (
-                    i for i, (key, _) in enumerate(SPECTRUM_STYLE_CHOICES)
-                    if key == self.spectrum_style
-                ),
-                0
-            )
-            spectrum_style_dropdown.set_selected(current_spectrum_style_index)
-
-            spectrum_style_dropdown.connect(
-                "notify::selected",
-                self.on_spectrum_style_changed
-            )
-
-            spectrum_style_row.append(spectrum_style_dropdown)
-            box.append(spectrum_style_row)
-
-            spectrum_hold_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            spectrum_hold_label = Gtk.Label(
-                label="Peak Hold", xalign=0, hexpand=True
-            )
-            spectrum_hold_row.append(spectrum_hold_label)
-
-            spectrum_hold_switch = Gtk.Switch()
-            spectrum_hold_switch.set_active(self.spectrum_peak_hold)
-            spectrum_hold_switch.set_valign(Gtk.Align.CENTER)
-
-            spectrum_hold_switch.connect(
-                "notify::active",
-                self.on_spectrum_peak_hold_changed
-            )
-
-            spectrum_hold_row.append(spectrum_hold_switch)
-            box.append(spectrum_hold_row)
-
-            height_scale_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            height_scale_label = Gtk.Label(
-                label="Height Scale", xalign=0, hexpand=True
-            )
-            height_scale_row.append(height_scale_label)
-
-            # Goes past 1.0 on purpose (a gain-style control, not a
-            # 0-100% fit-to-canvas one) - bars/the smooth curve simply
-            # clip at the canvas edge once a level's scaled height
-            # exceeds it, same as an analog meter pinned past its dial.
-            height_scale_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.25, 2.5, 0.05
-            )
-            height_scale_scale.set_value(self.spectrum_height_scale)
-            height_scale_scale.set_size_request(120, -1)
-            height_scale_scale.set_draw_value(False)
-
-            height_scale_scale.connect(
-                "value-changed",
-                self.on_spectrum_height_scale_changed
-            )
-
-            height_scale_row.append(height_scale_scale)
-            box.append(height_scale_row)
-
-        if self.kind in ("peak", "spectrum", "vu"):
-
-            hold_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            hold_label = Gtk.Label(label="Peak Hold Time", xalign=0, hexpand=True)
-            hold_row.append(hold_label)
-
-            hold_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.2, 4.0, 0.1
-            )
-            hold_scale.set_value(self.peak_hold_seconds)
-            hold_scale.set_size_request(120, -1)
-            hold_scale.set_draw_value(False)
-
-            hold_scale.connect(
-                "value-changed",
-                self.on_peak_hold_seconds_changed
-            )
-
-            hold_row.append(hold_scale)
-            box.append(hold_row)
-
-            hold_color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            hold_color_label = Gtk.Label(
-                label="Peak Hold Color", xalign=0, hexpand=True
-            )
-            hold_color_row.append(hold_color_label)
-
-            # Automatic follows the background (near-white/near-black,
-            # like the other structural marks); Main Visualizer uses
-            # its brightest color.
-            hold_keys = [key for key, _ in PEAK_HOLD_COLOR_CHOICES]
-            hold_mode_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in PEAK_HOLD_COLOR_CHOICES]
-            )
-            hold_mode_dropdown.set_valign(Gtk.Align.CENTER)
-            hold_mode_dropdown.set_selected(
-                hold_keys.index(self.peak_hold_color_mode)
-                if self.peak_hold_color_mode in hold_keys else 0
-            )
-
-            def hold_mode_changed(dropdown, param):
-                index = dropdown.get_selected()
-                if 0 <= index < len(hold_keys):
-                    self.peak_hold_color_mode = hold_keys[index]
-
-            hold_mode_dropdown.connect("notify::selected", hold_mode_changed)
-            hold_color_row.append(hold_mode_dropdown)
-
-            hold_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            hold_color_button.set_valign(Gtk.Align.CENTER)
-            hold_color_button.set_rgba(self.peak_hold_color)
-
-            hold_color_button.connect(
-                "notify::rgba",
-                self.on_peak_hold_color_changed
-            )
-
-            hold_color_row.append(hold_color_button)
-            box.append(hold_color_row)
-
-        if self.kind == "oscilloscope":
-
-            time_base_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            time_base_label = Gtk.Label(label="Time Base", xalign=0, hexpand=True)
-            time_base_row.append(time_base_label)
-
-            time_base_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 256, SCOPE_BUFFER_SAMPLES / 2, 32
-            )
-            time_base_scale.set_value(self.scope_time_base)
-            time_base_scale.set_size_request(120, -1)
-            time_base_scale.set_draw_value(False)
-
-            time_base_scale.connect(
-                "value-changed",
-                self.on_scope_time_base_changed
-            )
-
-            time_base_row.append(time_base_scale)
-            box.append(time_base_row)
-
-            trigger_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            trigger_label = Gtk.Label(label="Trigger", xalign=0, hexpand=True)
-            trigger_row.append(trigger_label)
-
-            trigger_switch = Gtk.Switch()
-            trigger_switch.set_active(self.scope_trigger)
-            trigger_switch.set_valign(Gtk.Align.CENTER)
-
-            trigger_switch.connect(
-                "notify::active",
-                self.on_scope_trigger_changed
-            )
-
-            trigger_row.append(trigger_switch)
-            box.append(trigger_row)
-
-        if self.kind == "vectorscope":
-
-            persistence_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            persistence_label = Gtk.Label(
-                label="Persistence", xalign=0, hexpand=True
-            )
-            persistence_row.append(persistence_label)
-
-            persistence_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.5, 0.98, 0.01
-            )
-            persistence_scale.set_value(self.vector_persistence)
-            persistence_scale.set_size_request(120, -1)
-            persistence_scale.set_draw_value(False)
-
-            persistence_scale.connect(
-                "value-changed",
-                self.on_vector_persistence_changed
-            )
-
-            persistence_row.append(persistence_scale)
-            box.append(persistence_row)
-
-            dot_size_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            dot_size_label = Gtk.Label(label="Dot Size", xalign=0, hexpand=True)
-            dot_size_row.append(dot_size_label)
-
-            dot_size_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.5, 4.0, 0.1
-            )
-            dot_size_scale.set_value(self.vector_dot_size)
-            dot_size_scale.set_size_request(120, -1)
-            dot_size_scale.set_draw_value(False)
-
-            dot_size_scale.connect(
-                "value-changed",
-                self.on_vector_dot_size_changed
-            )
-
-            dot_size_row.append(dot_size_scale)
-            box.append(dot_size_row)
-
-        if self.kind in ("xy", "vectorscope"):
-
-            aspect_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            aspect_label = Gtk.Label(
-                label="Maintain Aspect Ratio", xalign=0, hexpand=True
-            )
-            aspect_row.append(aspect_label)
-
-            aspect_switch = Gtk.Switch()
-            aspect_switch.set_active(self.maintain_aspect_ratio)
-            aspect_switch.set_valign(Gtk.Align.CENTER)
-
-            aspect_switch.connect(
-                "notify::active",
-                self.on_maintain_aspect_ratio_changed
-            )
-
-            aspect_row.append(aspect_switch)
-            box.append(aspect_row)
-
-            zoom_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            zoom_label = Gtk.Label(
-                label="Zoom", xalign=0, hexpand=True
-            )
-            zoom_row.append(zoom_label)
-
-            self.scope_zoom_value_label = Gtk.Label(
-                label=self.format_scope_zoom(self.scope_zoom)
-            )
-
-            zoom_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.25, 3.0, 0.05
-            )
-            zoom_scale.set_value(self.scope_zoom)
-            zoom_scale.set_size_request(120, -1)
-            zoom_scale.set_draw_value(False)
-
-            zoom_scale.connect(
-                "value-changed",
-                self.on_scope_zoom_changed
-            )
-
-            zoom_row.append(self.scope_zoom_value_label)
-            zoom_row.append(zoom_scale)
-            box.append(zoom_row)
-
-        if self.kind in (
-            "spectrum", "spectrogram", "vu", "peak", "oscilloscope", "vectorscope",
-            "xy"
-        ):
-
-            labels_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            labels_label = Gtk.Label(
-                label=(
-                    "Frequency Labels"
-                    if self.kind in ("spectrum", "spectrogram")
-                    else "Labels"
-                ),
-                xalign=0,
-                hexpand=True
-            )
-            labels_row.append(labels_label)
-
-            labels_switch = Gtk.Switch()
-            labels_switch.set_active(self.show_labels)
-            labels_switch.set_valign(Gtk.Align.CENTER)
-
-            labels_switch.connect(
-                "notify::active",
-                self.on_labels_changed
-            )
-
-            labels_row.append(labels_switch)
-            box.append(labels_row)
-
-        if self.kind in ("spectrum", "spectrogram"):
-
-            mirror_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            mirror_label = Gtk.Label(
-                label="Mirror Reflection", xalign=0, hexpand=True
-            )
-            mirror_row.append(mirror_label)
-
-            mirror_switch = Gtk.Switch()
-            mirror_switch.set_active(self.mirror_reflection)
-            mirror_switch.set_valign(Gtk.Align.CENTER)
-
-            mirror_switch.connect(
-                "notify::active",
-                self.on_mirror_changed
-            )
-
-            mirror_row.append(mirror_switch)
-            box.append(mirror_row)
-
-        if self.kind == "spectrogram":
-
-            vertical_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            vertical_label = Gtk.Label(
-                label="Vertical Orientation", xalign=0, hexpand=True
-            )
-            vertical_row.append(vertical_label)
-
-            vertical_switch = Gtk.Switch()
-            vertical_switch.set_active(self.spectrogram_vertical)
-            vertical_switch.set_valign(Gtk.Align.CENTER)
-
-            vertical_switch.connect(
-                "notify::active",
-                self.on_spectrogram_vertical_changed
-            )
-
-            vertical_row.append(vertical_switch)
-            box.append(vertical_row)
-
-            spectrogram_speed_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            spectrogram_speed_label = Gtk.Label(
-                label="Speed", xalign=0, hexpand=True
-            )
-            spectrogram_speed_row.append(spectrogram_speed_label)
-
-            spectrogram_speed_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.25, 4.0, 0.05
-            )
-            spectrogram_speed_scale.set_value(self.spectrogram_speed)
-            spectrogram_speed_scale.set_size_request(120, -1)
-            spectrogram_speed_scale.set_draw_value(False)
-
-            spectrogram_speed_scale.connect(
-                "value-changed",
-                self.on_spectrogram_speed_changed
-            )
-
-            spectrogram_speed_row.append(spectrogram_speed_scale)
-            box.append(spectrogram_speed_row)
-
-            palette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            palette_label = Gtk.Label(label="Gradient", xalign=0, hexpand=True)
-            palette_row.append(palette_label)
-
-            palette_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in PALETTE_CHOICES]
-            )
-
-            current_palette_index = next(
-                (
-                    i for i, (key, _) in enumerate(PALETTE_CHOICES)
-                    if key == self.spectrogram_palette
-                ),
-                0
-            )
-            palette_dropdown.set_selected(current_palette_index)
-
-            palette_dropdown.connect(
-                "notify::selected",
-                self.on_spectrogram_palette_changed
-            )
-
-            palette_row.append(palette_dropdown)
-            box.append(palette_row)
-
-            lo_color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            lo_color_label = Gtk.Label(label="Low Color", xalign=0, hexpand=True)
-            lo_color_row.append(lo_color_label)
-
-            lo_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            lo_color_button.set_rgba(self.spectrogram_color_lo)
-
-            lo_color_button.connect(
-                "notify::rgba",
-                self.on_spectrogram_color_lo_changed
-            )
-
-            lo_color_row.append(lo_color_button)
-            box.append(lo_color_row)
-
-            hi_color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            hi_color_label = Gtk.Label(label="High Color", xalign=0, hexpand=True)
-            hi_color_row.append(hi_color_label)
-
-            hi_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            hi_color_button.set_rgba(self.spectrogram_color_hi)
-
-            hi_color_button.connect(
-                "notify::rgba",
-                self.on_spectrogram_color_hi_changed
-            )
-
-            hi_color_row.append(hi_color_button)
-            box.append(hi_color_row)
-
-            ceiling_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            ceiling_label = Gtk.Label(label="High Level", xalign=0, hexpand=True)
-            ceiling_row.append(ceiling_label)
-
-            ceiling_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.1, 1.0, 0.05
-            )
-            ceiling_scale.set_value(self.spectrogram_color_ceiling)
-            ceiling_scale.set_size_request(120, -1)
-            ceiling_scale.set_draw_value(False)
-
-            ceiling_scale.connect(
-                "value-changed",
-                self.on_spectrogram_color_ceiling_changed
-            )
-
-            ceiling_row.append(ceiling_scale)
-            box.append(ceiling_row)
-
-        if self.kind == "terrain":
-
-            terrain_palette_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            terrain_palette_label = Gtk.Label(
-                label="Gradient", xalign=0, hexpand=True
-            )
-            terrain_palette_row.append(terrain_palette_label)
-
-            terrain_palette_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in PALETTE_CHOICES]
-            )
-
-            current_terrain_palette_index = next(
-                (
-                    i for i, (key, _) in enumerate(PALETTE_CHOICES)
-                    if key == self.terrain_palette
-                ),
-                0
-            )
-            terrain_palette_dropdown.set_selected(current_terrain_palette_index)
-
-            terrain_palette_dropdown.connect(
-                "notify::selected",
-                self.on_terrain_palette_changed
-            )
-
-            terrain_palette_row.append(terrain_palette_dropdown)
-            box.append(terrain_palette_row)
-
-            terrain_lo_color_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            terrain_lo_color_label = Gtk.Label(
-                label="Low Color", xalign=0, hexpand=True
-            )
-            terrain_lo_color_row.append(terrain_lo_color_label)
-
-            terrain_lo_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            terrain_lo_color_button.set_rgba(self.terrain_color_lo)
-
-            terrain_lo_color_button.connect(
-                "notify::rgba",
-                self.on_terrain_color_lo_changed
-            )
-
-            terrain_lo_color_row.append(terrain_lo_color_button)
-            box.append(terrain_lo_color_row)
-
-            terrain_hi_color_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            terrain_hi_color_label = Gtk.Label(
-                label="High Color", xalign=0, hexpand=True
-            )
-            terrain_hi_color_row.append(terrain_hi_color_label)
-
-            terrain_hi_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-            terrain_hi_color_button.set_rgba(self.terrain_color_hi)
-
-            terrain_hi_color_button.connect(
-                "notify::rgba",
-                self.on_terrain_color_hi_changed
-            )
-
-            terrain_hi_color_row.append(terrain_hi_color_button)
-            box.append(terrain_hi_color_row)
-
-            terrain_ceiling_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            terrain_ceiling_label = Gtk.Label(
-                label="High Level", xalign=0, hexpand=True
-            )
-            terrain_ceiling_row.append(terrain_ceiling_label)
-
-            terrain_ceiling_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.1, 1.0, 0.05
-            )
-            terrain_ceiling_scale.set_value(self.terrain_color_ceiling)
-            terrain_ceiling_scale.set_size_request(120, -1)
-            terrain_ceiling_scale.set_draw_value(False)
-
-            terrain_ceiling_scale.connect(
-                "value-changed",
-                self.on_terrain_color_ceiling_changed
-            )
-
-            terrain_ceiling_row.append(terrain_ceiling_scale)
-            box.append(terrain_ceiling_row)
-
-        if self.kind == "dvd":
-
-            icon_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            icon_label = Gtk.Label(label="Icon", xalign=0, hexpand=True)
-            icon_row.append(icon_label)
-
-            icon_dropdown = Gtk.DropDown.new_from_strings(
-                [label for _, label in DVD_ICON_CHOICES]
-            )
-
-            current_index = next(
-                (
-                    i for i, (name, _) in enumerate(DVD_ICON_CHOICES)
-                    if name == self.icon_name
-                ),
-                0
-            )
-            icon_dropdown.set_selected(current_index)
-
-            icon_dropdown.connect(
-                "notify::selected",
-                self.on_icon_changed
-            )
-
-            icon_row.append(icon_dropdown)
-            box.append(icon_row)
-
-            speed_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            speed_label = Gtk.Label(label="Speed", xalign=0, hexpand=True)
-            speed_row.append(speed_label)
-
-            speed_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.25, 3.0, 0.05
-            )
-            speed_scale.set_value(self.dvd_speed_scale)
-            speed_scale.set_size_request(120, -1)
-            speed_scale.set_draw_value(False)
-
-            speed_scale.connect(
-                "value-changed",
-                self.on_dvd_speed_changed
-            )
-
-            speed_row.append(speed_scale)
-            box.append(speed_row)
-
-            size_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            size_label = Gtk.Label(label="Size", xalign=0, hexpand=True)
-            size_row.append(size_label)
-
-            size_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 24, 160, 2
-            )
-            size_scale.set_value(self.dvd_base_size)
-            size_scale.set_size_request(120, -1)
-            size_scale.set_draw_value(False)
-
-            size_scale.connect(
-                "value-changed",
-                self.on_dvd_base_size_changed
-            )
-
-            size_row.append(size_scale)
-            box.append(size_row)
-
-            reactivity_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            reactivity_label = Gtk.Label(
-                label="Audio Reactivity", xalign=0, hexpand=True
-            )
-            reactivity_row.append(reactivity_label)
-
-            reactivity_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.0, 2.5, 0.05
-            )
-            reactivity_scale.set_value(self.dvd_reactivity)
-            reactivity_scale.set_size_request(120, -1)
-            reactivity_scale.set_draw_value(False)
-
-            reactivity_scale.connect(
-                "value-changed",
-                self.on_dvd_reactivity_changed
-            )
-
-            reactivity_row.append(reactivity_scale)
-            box.append(reactivity_row)
-
-            beats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            beats_label = Gtk.Label(
-                label="React to Beats", xalign=0, hexpand=True
-            )
-            beats_row.append(beats_label)
-
-            beats_switch = Gtk.Switch()
-            beats_switch.set_active(self.dvd_beats_enabled)
-            beats_switch.set_valign(Gtk.Align.CENTER)
-
-            beats_switch.connect(
-                "notify::active",
-                self.on_dvd_beats_enabled_changed
-            )
-
-            beats_row.append(beats_switch)
-            box.append(beats_row)
-
-            beat_sensitivity_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            beat_sensitivity_label = Gtk.Label(
-                label="Beat Sensitivity", xalign=0, hexpand=True
-            )
-            beat_sensitivity_row.append(beat_sensitivity_label)
-
-            beat_sensitivity_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 1.05, 2.5, 0.05
-            )
-            beat_sensitivity_scale.set_value(self.dvd_beat_sensitivity)
-            beat_sensitivity_scale.set_size_request(120, -1)
-            beat_sensitivity_scale.set_draw_value(False)
-
-            beat_sensitivity_scale.connect(
-                "value-changed",
-                self.on_dvd_beat_sensitivity_changed
-            )
-
-            beat_sensitivity_row.append(beat_sensitivity_scale)
-            box.append(beat_sensitivity_row)
-
-        if self.kind == "pipes":
-
-            max_pipes_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            max_pipes_label = Gtk.Label(label="Max Pipes", xalign=0, hexpand=True)
-            max_pipes_row.append(max_pipes_label)
-
-            max_pipes_spin = Gtk.SpinButton.new_with_range(1, 8, 1)
-            max_pipes_spin.set_value(self.pipes_max_pipes)
-
-            max_pipes_spin.connect(
-                "value-changed",
-                self.on_pipes_max_pipes_changed
-            )
-
-            max_pipes_row.append(max_pipes_spin)
-            box.append(max_pipes_row)
-
-            pipes_width_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_width_label = Gtk.Label(label="Tube Width", xalign=0, hexpand=True)
-            pipes_width_row.append(pipes_width_label)
-
-            pipes_width_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 1.0, 16.0, 0.5
-            )
-            pipes_width_scale.set_value(self.pipes_base_width)
-            pipes_width_scale.set_size_request(120, -1)
-            pipes_width_scale.set_draw_value(False)
-
-            pipes_width_scale.connect(
-                "value-changed",
-                self.on_pipes_base_width_changed
-            )
-
-            pipes_width_row.append(pipes_width_scale)
-            box.append(pipes_width_row)
-
-            for band_index, band_label in enumerate(PIPES_BAND_LABELS):
-
-                band_color_row = Gtk.Box(
-                    orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-                )
-
-                band_color_label = Gtk.Label(
-                    label=band_label, xalign=0, hexpand=True
-                )
-                band_color_row.append(band_color_label)
-
-                band_color_button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog())
-                band_color_button.set_rgba(self.pipes_band_colors[band_index])
-
-                band_color_button.connect(
-                    "notify::rgba",
-                    lambda button, param, i=band_index: (
-                        self.on_pipes_band_color_changed(button, i)
-                    )
-                )
-
-                band_color_row.append(band_color_button)
-                box.append(band_color_row)
-
-            pipes_speed_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_speed_label = Gtk.Label(label="Speed", xalign=0, hexpand=True)
-            pipes_speed_row.append(pipes_speed_label)
-
-            pipes_speed_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.25, 3.0, 0.05
-            )
-            pipes_speed_scale.set_value(self.pipes_speed_scale)
-            pipes_speed_scale.set_size_request(120, -1)
-            pipes_speed_scale.set_draw_value(False)
-
-            pipes_speed_scale.connect(
-                "value-changed",
-                self.on_pipes_speed_changed
-            )
-
-            pipes_speed_row.append(pipes_speed_scale)
-            box.append(pipes_speed_row)
-
-            pipes_reactivity_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_reactivity_label = Gtk.Label(
-                label="Audio Reactivity", xalign=0, hexpand=True
-            )
-            pipes_reactivity_row.append(pipes_reactivity_label)
-
-            pipes_reactivity_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.0, 2.5, 0.05
-            )
-            pipes_reactivity_scale.set_value(self.pipes_reactivity)
-            pipes_reactivity_scale.set_size_request(120, -1)
-            pipes_reactivity_scale.set_draw_value(False)
-
-            pipes_reactivity_scale.connect(
-                "value-changed",
-                self.on_pipes_reactivity_changed
-            )
-
-            pipes_reactivity_row.append(pipes_reactivity_scale)
-            box.append(pipes_reactivity_row)
-
-            pipes_reset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_reset_button = Gtk.Button(label="Reset")
-            pipes_reset_button.set_hexpand(True)
-
-            pipes_reset_button.connect(
-                "clicked",
-                self.on_pipes_reset_clicked
-            )
-
-            pipes_reset_row.append(pipes_reset_button)
-            box.append(pipes_reset_row)
-
-            pipes_reset_view_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_reset_view_button = Gtk.Button(label="Reset View")
-            pipes_reset_view_button.set_hexpand(True)
-
-            pipes_reset_view_button.connect(
-                "clicked",
-                self.on_pipes_reset_view_clicked
-            )
-
-            pipes_reset_view_row.append(pipes_reset_view_button)
-            box.append(pipes_reset_view_row)
-
-            pipes_fade_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_fade_label = Gtk.Label(
-                label="Fade Old Segments", xalign=0, hexpand=True
-            )
-            pipes_fade_row.append(pipes_fade_label)
-
-            pipes_fade_switch = Gtk.Switch()
-            pipes_fade_switch.set_active(self.pipes_fade_enabled)
-            pipes_fade_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_fade_switch.connect(
-                "notify::active",
-                self.on_pipes_fade_enabled_changed
-            )
-
-            pipes_fade_row.append(pipes_fade_switch)
-            box.append(pipes_fade_row)
-
-            pipes_fade_time_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_fade_time_label = Gtk.Label(
-                label="Fade Time", xalign=0, hexpand=True
-            )
-            pipes_fade_time_row.append(pipes_fade_time_label)
-
-            pipes_fade_time_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.2, 4.0, 0.1
-            )
-            pipes_fade_time_scale.set_value(self.pipes_fade_seconds)
-            pipes_fade_time_scale.set_size_request(120, -1)
-            pipes_fade_time_scale.set_draw_value(False)
-
-            pipes_fade_time_scale.connect(
-                "value-changed",
-                self.on_pipes_fade_seconds_changed
-            )
-
-            pipes_fade_time_row.append(pipes_fade_time_scale)
-            box.append(pipes_fade_time_row)
-
-            pipes_auto_rotate_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_auto_rotate_label = Gtk.Label(
-                label="Auto-Rotate", xalign=0, hexpand=True
-            )
-            pipes_auto_rotate_row.append(pipes_auto_rotate_label)
-
-            pipes_auto_rotate_switch = Gtk.Switch()
-            pipes_auto_rotate_switch.set_active(self.pipes_auto_rotate)
-            pipes_auto_rotate_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_auto_rotate_switch.connect(
-                "notify::active",
-                self.on_pipes_auto_rotate_changed
-            )
-
-            pipes_auto_rotate_row.append(pipes_auto_rotate_switch)
-            box.append(pipes_auto_rotate_row)
-
-            pipes_rotate_speed_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_rotate_speed_label = Gtk.Label(
-                label="Rotation Speed", xalign=0, hexpand=True
-            )
-            pipes_rotate_speed_row.append(pipes_rotate_speed_label)
-
-            pipes_rotate_speed_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.0, 30.0, 1.0
-            )
-            pipes_rotate_speed_scale.set_value(self.pipes_rotate_speed)
-            pipes_rotate_speed_scale.set_size_request(120, -1)
-            pipes_rotate_speed_scale.set_draw_value(False)
-
-            pipes_rotate_speed_scale.connect(
-                "value-changed",
-                self.on_pipes_rotate_speed_changed
-            )
-
-            pipes_rotate_speed_row.append(pipes_rotate_speed_scale)
-            box.append(pipes_rotate_speed_row)
-
-            pipes_beats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_beats_label = Gtk.Label(
-                label="Beat Spawn", xalign=0, hexpand=True
-            )
-            pipes_beats_row.append(pipes_beats_label)
-
-            pipes_beats_switch = Gtk.Switch()
-            pipes_beats_switch.set_active(self.pipes_beats_enabled)
-            pipes_beats_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_beats_switch.connect(
-                "notify::active",
-                self.on_pipes_beats_enabled_changed
-            )
-
-            pipes_beats_row.append(pipes_beats_switch)
-            box.append(pipes_beats_row)
-
-            pipes_beat_rotation_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_beat_rotation_label = Gtk.Label(
-                label="Beat Rotation", xalign=0, hexpand=True
-            )
-            pipes_beat_rotation_row.append(pipes_beat_rotation_label)
-
-            pipes_beat_rotation_switch = Gtk.Switch()
-            pipes_beat_rotation_switch.set_active(self.pipes_beat_rotation_enabled)
-            pipes_beat_rotation_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_beat_rotation_switch.connect(
-                "notify::active",
-                self.on_pipes_beat_rotation_enabled_changed
-            )
-
-            pipes_beat_rotation_row.append(pipes_beat_rotation_switch)
-            box.append(pipes_beat_rotation_row)
-
-            pipes_beat_zoom_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_beat_zoom_label = Gtk.Label(
-                label="Beat Zoom", xalign=0, hexpand=True
-            )
-            pipes_beat_zoom_row.append(pipes_beat_zoom_label)
-
-            pipes_beat_zoom_switch = Gtk.Switch()
-            pipes_beat_zoom_switch.set_active(self.pipes_beat_zoom_enabled)
-            pipes_beat_zoom_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_beat_zoom_switch.connect(
-                "notify::active",
-                self.on_pipes_beat_zoom_enabled_changed
-            )
-
-            pipes_beat_zoom_row.append(pipes_beat_zoom_switch)
-            box.append(pipes_beat_zoom_row)
-
-            pipes_pulse_width_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_pulse_width_label = Gtk.Label(
-                label="Pulse Tube Width", xalign=0, hexpand=True
-            )
-            pipes_pulse_width_row.append(pipes_pulse_width_label)
-
-            pipes_pulse_width_switch = Gtk.Switch()
-            pipes_pulse_width_switch.set_active(self.pipes_pulse_width)
-            pipes_pulse_width_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_pulse_width_switch.connect(
-                "notify::active",
-                self.on_pipes_pulse_width_changed
-            )
-
-            pipes_pulse_width_row.append(pipes_pulse_width_switch)
-            box.append(pipes_pulse_width_row)
-
-            pipes_pulse_color_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            pipes_pulse_color_label = Gtk.Label(
-                label="Pulse Color", xalign=0, hexpand=True
-            )
-            pipes_pulse_color_row.append(pipes_pulse_color_label)
-
-            pipes_pulse_color_switch = Gtk.Switch()
-            pipes_pulse_color_switch.set_active(self.pipes_pulse_color)
-            pipes_pulse_color_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_pulse_color_switch.connect(
-                "notify::active",
-                self.on_pipes_pulse_color_changed
-            )
-
-            pipes_pulse_color_row.append(pipes_pulse_color_switch)
-            box.append(pipes_pulse_color_row)
-
-            pipes_shading_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_shading_label = Gtk.Label(
-                label="Tube Shading", xalign=0, hexpand=True
-            )
-            pipes_shading_row.append(pipes_shading_label)
-
-            pipes_shading_switch = Gtk.Switch()
-            pipes_shading_switch.set_active(self.pipes_tube_shading)
-            pipes_shading_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_shading_switch.connect(
-                "notify::active",
-                self.on_pipes_tube_shading_changed
-            )
-
-            pipes_shading_row.append(pipes_shading_switch)
-            box.append(pipes_shading_row)
-
-            pipes_zoom_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_zoom_label = Gtk.Label(label="Zoom", xalign=0, hexpand=True)
-            pipes_zoom_row.append(pipes_zoom_label)
-
-            pipes_zoom_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.4, 3.0, 0.05
-            )
-            pipes_zoom_scale.set_value(self.pipes_zoom)
-            pipes_zoom_scale.set_size_request(120, -1)
-            pipes_zoom_scale.set_draw_value(False)
-
-            pipes_zoom_scale.connect(
-                "value-changed",
-                self.on_pipes_zoom_changed
-            )
-
-            pipes_zoom_row.append(pipes_zoom_scale)
-            box.append(pipes_zoom_row)
-
-            pipes_grid_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
-            pipes_grid_label = Gtk.Label(label="Show Grid", xalign=0, hexpand=True)
-            pipes_grid_row.append(pipes_grid_label)
-
-            pipes_grid_switch = Gtk.Switch()
-            pipes_grid_switch.set_active(self.pipes_show_grid)
-            pipes_grid_switch.set_valign(Gtk.Align.CENTER)
-
-            pipes_grid_switch.connect(
-                "notify::active",
-                self.on_pipes_show_grid_changed
-            )
-
-            pipes_grid_row.append(pipes_grid_switch)
-            box.append(pipes_grid_row)
-
-        if self.kind == "xy":
-
-            xy_line_width_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            xy_line_width_label = Gtk.Label(
-                label="Line Width", xalign=0, hexpand=True
-            )
-            xy_line_width_row.append(xy_line_width_label)
-
-            xy_line_width_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.5, 5.0, 0.25
-            )
-            xy_line_width_scale.set_value(self.xy_line_width)
-            xy_line_width_scale.set_size_request(120, -1)
-            xy_line_width_scale.set_draw_value(False)
-
-            xy_line_width_scale.connect(
-                "value-changed",
-                self.on_xy_line_width_changed
-            )
-
-            xy_line_width_row.append(xy_line_width_scale)
-            box.append(xy_line_width_row)
-
-            xy_points_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            xy_points_label = Gtk.Label(
-                label="Points", xalign=0, hexpand=True
-            )
-            xy_points_row.append(xy_points_label)
-
-            self.xy_points_value_label = Gtk.Label(label=self.format_xy_points(self.xy_points))
-
-            xy_points_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0.0, 200.0, 4.0
-            )
-            xy_points_scale.set_value(self.xy_points)
-            xy_points_scale.set_size_request(120, -1)
-            xy_points_scale.set_draw_value(False)
-
-            xy_points_scale.connect(
-                "value-changed",
-                self.on_xy_points_changed
-            )
-
-            xy_points_row.append(self.xy_points_value_label)
-            xy_points_row.append(xy_points_scale)
-            box.append(xy_points_row)
-
-            xy_curved_row = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-            )
-
-            xy_curved_label = Gtk.Label(
-                label="Curved Lines", xalign=0, hexpand=True
-            )
-            xy_curved_row.append(xy_curved_label)
-
-            xy_curved_switch = Gtk.Switch()
-            xy_curved_switch.set_active(self.xy_curved)
-            xy_curved_switch.set_valign(Gtk.Align.CENTER)
-
-            xy_curved_switch.connect(
-                "notify::active",
-                self.on_xy_curved_changed
-            )
-
-            xy_curved_row.append(xy_curved_switch)
-            box.append(xy_curved_row)
-
-        self.build_extra_controls(box)
-        self.build_shared_controls(box)
-
         return box
 
-    # --- small row builders (rows of [Label, control]) ---------------------
 
 
-    # --- extra per-kind settings ---------------------------------------------
 
-    def build_extra_controls(self, box):
-
-        def hertz(value):
-            return f"{value / 1000:.1f} kHz" if value >= 1000 else f"{value:.0f} Hz"
-
-        if self.kind in ("spectrum", "spectrogram", "terrain", "waterfall"):
-            self.add_scale(box, "Lowest Frequency", "freq_min", 20, 1000, 10, hertz, self.frequency_range_changed)
-            self.add_scale(box, "Highest Frequency", "freq_max", 1000, SAMPLE_RATE / 2, 50, hertz, self.frequency_range_changed)
-
-        if self.kind in ("xy", "vectorscope"):
-            self.row_subtitles["Maintain Aspect Ratio"] = "Keep the plot and the window square"
-
-        if self.kind == "peak":
-            self.add_choice(
-                box, "Scale", "peak_scale", [("db", "Decibels"), ("linear", "Linear")],
-                subtitle="Decibels spread out quiet levels; Linear is raw amplitude"
-            )
-
-        if self.kind == "oscilloscope":
-            self.add_scale(
-                box, "Line Width", "scope_line_width", 0.5, 6.0, 0.1,
-                lambda value: f"{value:.1f}px"
-            )
-
-        if self.kind == "vectorscope":
-            self.add_switch(
-                box, "Auto Gain", "vector_auto_gain",
-                subtitle="Keep the cloud a steady size whatever the volume"
-            )
-
-        if self.kind == "xy":
-            self.add_switch(
-                box, "Goniometer View", "xy_goniometer",
-                subtitle="Rotate 45°: mono is vertical, stereo width spreads sideways"
-            )
-
-        if self.kind in VIEW_KINDS:
-            center_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-            center_button = Gtk.Button(label="Center View")
-            center_button.connect("clicked", lambda button: self.center_view())
-            center_row.append(center_button)
-            box.append(center_row)
-
-        if self.kind in ("terrain", "waterfall"):
-            self.add_switch(box, "Auto-Rotate", f"{self.kind}_auto_rotate")
-            self.add_scale(
-                box, "Rotate Speed", f"{self.kind}_rotate_speed", 1, 30, 1,
-                lambda value: f"{value:.0f}°/s"
-            )
-
-    def build_color_controls(self, box):
-        """Rows for the Colors group (build_settings_page moves the
-        kind's own color rows - Color, Gradient, Peak Hold Color, Pipes
-        band colors... - in beside these)."""
-
-        line_kind = self.kind in ("xy", "spectrum", "vu", "peak", "oscilloscope", "vectorscope")
-
-        if line_kind:
-            choices = METER_STYLE_CHOICES if self.kind in ("vu", "peak") else STYLE_CHOICES
-            self.add_choice(box, "Color Style", "color_style", choices)
-            self.add_choice(box, "Gradient", "line_gradient", PALETTE_CHOICES)
-            self.add_color(box, "Low Color", "line_color_lo")
-            self.add_color(box, "High Color", "line_color_hi")
-
-        if self.kind not in ("dvd", "pipes"):
-            self.add_switch(box, "Reverse", "reverse_colors")
-
-        self.add_scale(
-            box, "Match Main Visualizer", "color_sync", 0.0, 1.0, 0.05,
-            lambda value: "Off" if value <= 0 else f"{value * 100:.0f}%"
-        )
-        self.row_subtitles["Match Main Visualizer"] = (
-            "100% uses its colors"
-        )
-
-        self.add_choice(box, "Background", "background_mode", BACKGROUND_CHOICES, self.background_changed)
-        self.add_color(box, "Background Color", "background_color", self.background_changed)
 
 
     def settings_changed(self, *args):
 
-        self.terrain_dirty = True
-        self.waterfall_dirty = True
-        self.vector_surface = None
-        self.spectrogram_image_key = None
+        # Debounce the expensive surface dirty flags so rapid slider
+        # drags don't rebuild the 3D cache on every single value change.
+        dirty_timer = getattr(self, "_dirty_timer", None)
+        if dirty_timer is not None:
+            GLib.source_remove(dirty_timer)
+            self._dirty_timer = None
+
         self.update_row_sensitivity()
         self.drawing_area.queue_draw()
         self.schedule_save()
 
+        def _apply_dirty():
+            self.terrain_dirty = True
+            self.waterfall_dirty = True
+            self.vector_surface = None
+            self.spectrogram_image_key = None
+            self._dirty_timer = None
+            self.drawing_area.queue_draw()
+            return False
+
+        self._dirty_timer = GLib.timeout_add(150, _apply_dirty)
+
     def update_row_sensitivity(self):
         """Show only the rows that apply to the current choices."""
 
+        # ── New declarative progressive disclosure ───────────────────────
+        from melange.kind_settings import KIND_REGISTRY
+        from melange.mini_viz_settings import update_row_sensitivity as _update
+        if self.kind in KIND_REGISTRY:
+            _update(self, KIND_REGISTRY[self.kind]())
+            return
+
+        # ── Legacy fallback (should never be reached) ────────────────────
         rows = self.settings_rows
 
         def visible(title, value):
@@ -2812,6 +1311,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         visible("Low Color", gradient_shown and gradient == "gradient")
         visible("High Color", gradient_shown and gradient == "gradient")
         visible("Reverse", gradient_shown)
+        visible("Gradient Direction", gradient_shown)
         visible("Background Color", self.background_mode == "custom")
 
         if "Peak Hold Color" in rows:
@@ -2870,20 +1370,39 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def reset_to_defaults(self):
 
+        # Cancel any pending dirty timer so it doesn't clobber fresh reset
+        if hasattr(self, "_dirty_timer") and self._dirty_timer:
+            GLib.source_remove(self._dirty_timer)
+            self._dirty_timer = None
+
+        # Clear background sync state
+        self._bg_sync_active = False
+        self._bg_sync_original = None
+
         for name, value in self.default_settings.items():
             decoded = decode_setting(value, getattr(self, name))
             if decoded is not None:
                 setattr(self, name, decoded)
 
+        self._color_mode_override = None
+
         self._icon_cache_key = None
-        if self.settings_window is not None:
-            # Reopen it so its controls show the defaults.
-            settings_window, self.settings_window = self.settings_window, None
-            settings_window.destroy()
-            self.reset_to_current_controls()
-            self.open_settings_window()
-        else:
-            self.reset_to_current_controls()
+        
+        # Clear runtime audio / buffer state
+        self.vu_left = 0.0
+        self.vu_right = 0.0
+        self.peak_left = 0.0
+        self.peak_right = 0.0
+        self.bar_levels = []
+        self.spectrum_buffer = deque(maxlen=FFT_SIZE)
+        # Bounded deques (see __init__); .clear() keeps the maxlen cap
+        # rather than swapping in an unbounded plain list.
+        self.spectrogram_columns.clear()
+        self.terrain_rows.clear()
+        self.waterfall_rows.clear()
+        self.vector_surface = None
+        
+        self.reset_to_current_controls()
         self.background_changed()
         self.frame_rate_changed()
         self.apply_compact_mode()
@@ -2924,9 +1443,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.drawing_area.add_controller(move_drag)
 
         show_settings = Gio.SimpleAction.new("show-settings", None)
-        show_settings.connect(
-            "activate", lambda *args: self.settings_split.set_show_sidebar(True)
-        )  # on_show_sidebar_changed redirects to a window when narrow
+        show_settings.connect("activate", lambda *args: self.open_settings_dialog())
         self.add_action(show_settings)
 
         compact = Gio.SimpleAction.new_stateful(
@@ -2983,10 +1500,31 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
             GLib.timeout_add_seconds(6, remove_hint)
 
-    # Below this the sidebar would only show a sliver of each row, so
-    # settings open in their own small window beside the visualizer.
-    SETTINGS_WINDOW_BELOW = (300, 220)
+    def on_size_check_dialog(self, *args):
 
+        if self.settings_dialog is None:
+            return
+
+        large_enough = self.get_width() >= 360 and self.get_height() >= 240
+        floating = getattr(self, "_settings_dialog_floating", False)
+
+        if floating and large_enough:
+            # Window grew large enough - attach dialog to the mini viz.
+            self.settings_dialog.close()
+            self._settings_dialog_floating = False
+            self.open_settings_dialog()
+        elif not floating and not large_enough:
+            # Window shrunk too small - pop out dialog to float freely.
+            self.settings_dialog.close()
+            self._settings_dialog_floating = True
+            self.open_settings_dialog()
+
+    def on_settings_button_clicked(self, button):
+
+        if self.settings_dialog is not None:
+            self.settings_dialog.close()
+        else:
+            self.open_settings_dialog()
 
     def on_context_menu_pressed(self, gesture, n_press, x, y):
 
@@ -3125,9 +1663,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             dt = min(0.1, now - self.last_auto_rotate_time)
             name = f"{self.kind}_azimuth"
             speed = getattr(self, f"{self.kind}_rotate_speed")
-            setattr(self, name, getattr(self, name) + math.radians(speed * dt))
-            self.terrain_dirty = True
-            self.waterfall_dirty = True
+            direction = getattr(self, f"{self.kind}_rotate_direction", 1)
+            old = getattr(self, name)
+            new = old + math.radians(speed * dt * direction)
+            setattr(self, name, new)
+            # Only re-render when the angle changed enough to matter
+            # (about 1/4 degree visually).
+            if abs(new - old) > 0.004:
+                self.terrain_dirty = True
+                self.waterfall_dirty = True
 
         self.last_auto_rotate_time = now
 
@@ -3152,6 +1696,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
             setattr(self, name, value)
 
+        # Migrate the old single Zoom slider to separate X/Y scales.
+        if (
+            "scope_zoom" in saved
+            and "scope_scale_x" not in saved
+            and "scope_scale_y" not in saved
+        ):
+            self.scope_scale_x = saved["scope_zoom"]
+            self.scope_scale_y = saved["scope_zoom"]
+
         self._icon_cache_key = None
 
         # Before Style + Gradient + the Match slider, one "Color Mode"
@@ -3172,18 +1725,40 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             setattr(self, palette_name, "rainbow")
             self.color_sync = 1.0
 
+        # Legacy per-kind peak-hold toggles migrated to unified names.
+        if "peak_hold" not in saved:
+            if "vu_peak_hold" in saved:
+                self.peak_hold = decode_setting(saved["vu_peak_hold"], True)
+            elif "spectrum_peak_hold" in saved:
+                self.peak_hold = decode_setting(saved["spectrum_peak_hold"], True)
+        if "peak_hold_style" not in saved:
+            if "vu_peak_hold_style" in saved:
+                self.peak_hold_style = decode_setting(saved["vu_peak_hold_style"], "line")
+            elif "spectrum_peak_hold_style" in saved:
+                self.peak_hold_style = decode_setting(saved["spectrum_peak_hold_style"], "line")
+
         # Peak Hold Color used to be an on/off "custom" switch.
         if saved.get("peak_hold_color_custom") is True and "peak_hold_color_mode" not in saved:
             self.peak_hold_color_mode = "custom"
 
+        # Peak Hold was reworked to a single "Peak Color" choice; migrate
+        # the old two-control values so nothing stays stuck on a dead key.
+        old_mode = saved.get("peak_hold_color_mode")
+        if self.peak_hold_tint in ("brighter", "same", "dimmer"):
+            self.peak_hold_tint = {"custom": "custom", "main": "main"}.get(old_mode, "meter")
+        elif "peak_hold_tint" not in saved and old_mode in ("custom", "main"):
+            self.peak_hold_tint = old_mode
+
         # Background used to offer Match Theme / Black / Frosted too
-        # (Frosted was built on the main visualizer, so it maps there).
+        # (Black maps to the new explicit Dark option; Frosted was built
+        # on the main visualizer, so it maps there).
         if self.background_mode == "black":
-            self.background_mode = "custom"
-            self.background_color.parse("#000000")
+            self.background_mode = "dark"
         elif self.background_mode == "frosted":
             self.background_mode = "main"
-        elif self.background_mode not in ("custom", "main", "transparent"):
+        elif self.background_mode == "main-adaptive":
+            self.background_mode = "main"
+        elif self.background_mode not in ("custom", "main", "system", "transparent", "light", "dark"):
             r, g, b = self.theme_background_rgb()
             self.background_mode = "custom"
             self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
@@ -3196,12 +1771,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 self.background_mode = "custom"
                 self.background_color = color
 
-
-    def on_color_changed(self, button, param):
-
-        self.color = button.get_rgba()
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
 
     def on_bars_changed(self, spin):
 
@@ -3223,10 +1792,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.peak_hold_color = button.get_rgba()
         self.drawing_area.queue_draw()
 
-    def on_spectrum_peak_hold_changed(self, switch, param):
-
-        self.spectrum_peak_hold = switch.get_active()
-
     def on_spectrum_height_scale_changed(self, scale):
 
         self.spectrum_height_scale = scale.get_value()
@@ -3237,7 +1802,26 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if 0 <= index < len(SPECTRUM_STYLE_CHOICES):
             self.spectrum_style = SPECTRUM_STYLE_CHOICES[index][0]
+            led_row = getattr(self, "spectrum_led_segments_row", None)
+            if led_row is not None:
+                led_row.set_sensitive(self.spectrum_style == "led")
+            zone_row = getattr(self, "spectrum_zone_row", None)
+            if zone_row is not None:
+                zone_row.set_sensitive(self.spectrum_style == "led")
             self.drawing_area.queue_draw()
+
+    def on_spectrum_gradient_direction_changed(self, dropdown, param):
+
+        index = dropdown.get_selected()
+
+        if 0 <= index < len(SPECTRUM_GRADIENT_CHOICES):
+            self.spectrum_gradient_direction = SPECTRUM_GRADIENT_CHOICES[index][0]
+            self.drawing_area.queue_draw()
+
+    def on_spectrum_led_segments_changed(self, spin):
+
+        self.spectrum_led_segments = int(spin.get_value())
+        self.drawing_area.queue_draw()
 
     def on_scope_time_base_changed(self, scale):
 
@@ -3465,11 +2049,19 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         return f"{value:.2f}x"
 
-    def on_scope_zoom_changed(self, scale):
+    def on_scope_scale_x_changed(self, scale):
 
-        self.scope_zoom = scale.get_value()
-        self.scope_zoom_value_label.set_label(self.format_scope_zoom(self.scope_zoom))
-        self.drawing_area.queue_draw()
+        self.scope_scale_x = scale.get_value()
+        self.scope_scale_x_value_label.set_label(self.format_scope_zoom(self.scope_scale_x))
+        if hasattr(self, "drawing_area"):
+            self.drawing_area.queue_draw()
+
+    def on_scope_scale_y_changed(self, scale):
+
+        self.scope_scale_y = scale.get_value()
+        self.scope_scale_y_value_label.set_label(self.format_scope_zoom(self.scope_scale_y))
+        if hasattr(self, "drawing_area"):
+            self.drawing_area.queue_draw()
 
     # Always paints the real background across the *full* canvas
     # first (so the caller never needs its own separate background
@@ -3540,13 +2132,28 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.vu_style = VU_STYLE_CHOICES[index][0]
         self.drawing_area.queue_draw()
 
-    def on_vu_peak_hold_changed(self, switch, param):
+    def on_peak_hold_changed(self, switch, param):
 
-        self.vu_peak_hold = switch.get_active()
+        self.peak_hold = switch.get_active()
+
+    def on_peak_hold_style_changed(self, dropdown, param):
+
+        index = dropdown.get_selected()
+
+        if index < 0 or index >= len(LED_PEAK_STYLE_CHOICES):
+            return
+
+        self.peak_hold_style = LED_PEAK_STYLE_CHOICES[index][0]
+        self.drawing_area.queue_draw()
 
     def on_vu_segments_changed(self, spin):
 
         self.vu_segments = int(spin.get_value())
+        self.drawing_area.queue_draw()
+
+    def on_vu_height_scale_changed(self, scale):
+
+        self.vu_height_scale = scale.get_value()
         self.drawing_area.queue_draw()
 
     def on_labels_changed(self, switch, param):
@@ -3767,34 +2374,60 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         return True
 
 
-    def peak_hold_draw_color(self, fallback_alpha=1.0):
+    def peak_hold_draw_color(self, fallback_alpha=1.0, base=None):
 
-        if self.peak_hold_color_mode == "custom":
+        # Single "Peak Color" choice (white / meter / custom / main).
+        # "meter" reuses the segment's own color passed in `base`;
+        # unknown legacy values (e.g. a saved "brighter"/"same"/
+        # "dimmer" from before the migration) degrade to "meter".
+        tint = self.peak_hold_tint
+
+        if tint == "custom":
             color = self.peak_hold_color
             return (color.red, color.green, color.blue, color.alpha)
 
-        if self.peak_hold_color_mode == "main":
+        if tint == "main":
             return (*palette_color("main", 1.0), fallback_alpha)
+
+        if tint == "white":
+            return (1.0, 1.0, 1.0, fallback_alpha)
+
+        if base is not None:
+            return (*base, fallback_alpha)
 
         return self.canvas_foreground_rgba(fallback_alpha)
 
 
-    def push_audio(self, left, right):
+    def push_audio(self, left, right, shared_magnitudes=None, mono=None):
 
         if self.gain != 1.0:
             gain = self.gain
             left = [sample * gain for sample in left]
             right = [sample * gain for sample in right]
+            # The forwarder's pre-mixed mono was computed from the
+            # *un-gained* signal - not valid for this window any more.
+            mono = None
 
         self.left = left
         self.right = right
 
-        if self.kind in ("spectrum", "spectrogram", "terrain", "waterfall", "pipes"):
+        if self.kind in SPECTRAL_AUX_KINDS:
 
-            mono = [(l + r) / 2.0 for l, r in zip(left, right)]
+            # Reuse the forwarder's mono mix (window.py already built
+            # it for the shared FFT) instead of re-mixing L/R per
+            # window per chunk; the private buffer remains the
+            # fallback for gain != 1.0, where the mix differs.
+            self.spectrum_buffer.extend(
+                mono if mono is not None
+                else [(l + r) / 2.0 for l, r in zip(left, right)]
+            )
 
-            self.spectrum_buffer.extend(mono)
-            self.spectrum_buffer = self.spectrum_buffer[-FFT_SIZE:]
+            # When the forwarder already computed magnitudes and our
+            # gain hasn't altered the signal, we can reuse them.
+            if self.gain == 1.0 and shared_magnitudes is not None:
+                self._shared_magnitudes = shared_magnitudes
+            else:
+                self._shared_magnitudes = None
 
         if self.kind == "oscilloscope":
             self.scope_left.extend(left)
@@ -3807,6 +2440,16 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.last_draw_queued = now
 
         self.drawing_area.queue_draw()
+
+
+    def current_magnitudes(self):
+        """Return precomputed magnitudes when the forwarder provided
+        them and our gain hasn't altered the signal, otherwise compute
+        locally from ``self.spectrum_buffer``."""
+        shared = getattr(self, "_shared_magnitudes", None)
+        if shared is not None:
+            return shared
+        return spectrum_magnitudes(self.spectrum_buffer)
 
 
     def apply_effective_colors(self):
@@ -3857,10 +2500,20 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         signature = tuple(signatures)
 
-        # 3D surfaces are cached - re-render only when the colors change.
+        # 3D surfaces are cached - a *color* change alone doesn't
+        # force an immediate full re-render any more. It marks the
+        # colors stale instead; draw_terrain/draw_waterfall re-render
+        # on their own row cadence (every TERRAIN/WATERFALL_FRAME_
+        # INTERVAL) and pick the new colors up there, at most. Match
+        # plus a fast Color Sampling Rate used to re-render the whole
+        # surface on every palette update - up to 20x/s at the 0.05s
+        # setting, ~38% of a core on Waterfall (see
+        # docs/mini-viz-cpu-efficiency.md). Geometry-changing dirty
+        # flags (new row, rotation, zoom, resize) still render
+        # straight away via terrain_dirty/waterfall_dirty.
         if signature != self.color_signature:
-            self.terrain_dirty = True
-            self.waterfall_dirty = True
+            self.terrain_colors_stale = True
+            self.waterfall_colors_stale = True
 
         self.color_signature = signature
 
@@ -3874,11 +2527,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.draw_peak_meter(cr, width, height)
         elif self.kind == "spectrum":
             self.update_spectrum_levels()
-            spectrum_render_func = (
-                self.render_spectrum_smooth
-                if self.spectrum_style == "smooth"
-                else self.render_spectrum_bars
-            )
+            if self.spectrum_style == "smooth":
+                spectrum_render_func = self.render_spectrum_smooth
+            elif self.spectrum_style == "led":
+                spectrum_render_func = self.render_spectrum_led
+            else:
+                spectrum_render_func = self.render_spectrum_bars
             self.render_with_optional_mirror(cr, width, height, spectrum_render_func)
         elif self.kind == "spectrogram":
             self.update_spectrogram_columns()
@@ -3912,31 +2566,32 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # A faded, vertically-flipped copy of the same content drawn
         # again into the bottom portion of the window - the classic
-        # media-player-visualizer "reflection" look. push_group/
-        # pop_group_to_source renders render_func once into an offscreen
-        # pattern so the flip+fade can be applied to it as a whole,
-        # rather than needing render_func itself to know about mirroring.
+        # media-player-visualizer "reflection" look. render_func runs
+        # once, into an offscreen group; that one pattern is painted
+        # as-is for the main area and again through a flipping pattern
+        # matrix + fade mask for the reflection. (It used to call
+        # render_func twice - the whole spectrum/spectrogram cost,
+        # doubled, whenever the reflection was on.)
         main_height = height * 0.7
         reflection_height = height - main_height
+
+        cr.push_group()
+        render_func(cr, width, main_height)
+        pattern = cr.pop_group()
 
         cr.save()
         cr.rectangle(0, 0, width, main_height)
         cr.clip()
-        render_func(cr, width, main_height)
+        cr.set_source(pattern)
+        cr.paint()
         cr.restore()
 
-        cr.push_group()
-        cr.save()
-        # Flips render_func's own [0, main_height] coordinate space so
-        # main_height (its bottom edge) lands exactly on the seam
-        # between the real content and the reflection, with 0 (its top
-        # edge) landing furthest away - same orientation a real
-        # reflection in water would have.
-        cr.translate(0, main_height * 2)
-        cr.scale(1, -1)
-        render_func(cr, width, main_height)
-        cr.restore()
-        pattern = cr.pop_group()
+        # The pattern matrix maps user space to pattern space: y ->
+        # 2 * main_height - y mirrors render_func's [0, main_height]
+        # about the seam, so main_height (its bottom edge) lands on the
+        # seam and 0 (its top edge) furthest away - the orientation a
+        # real reflection in water has.
+        pattern.set_matrix(cairo.Matrix(1, 0, 0, -1, 0, main_height * 2))
 
         cr.save()
         cr.rectangle(0, main_height, width, reflection_height)
@@ -3973,7 +2628,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.vu_left = max(rms_left, self.vu_left * self.decay)
         self.vu_right = max(rms_right, self.vu_right * self.decay)
 
-        if self.vu_peak_hold:
+        if self.peak_hold:
 
             now = time.monotonic()
 
@@ -3989,17 +2644,22 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 self.draw_meter_pair_stacked(
                     cr, width, height,
                     lambda c, x, y, w, h, level, hold: self.draw_vu_needle(c, x, y, w, h, level),
-                    self.vu_left, self.vu_right, None, None
+                    min(self.vu_left * self.vu_height_scale, 1.0),
+                    min(self.vu_right * self.vu_height_scale, 1.0),
+                    None, None
                 )
                 return
         elif width > height * 1.3:
             draw = self.draw_vu_led if self.vu_style == "led" else self.draw_vu_bar
+            hold_left = self.vu_hold_left if self.peak_hold else None
+            hold_right = self.vu_hold_right if self.peak_hold else None
             self.draw_meter_pair_horizontal(
                 cr, width, height,
                 lambda c, x, y, w, h, level, hold: draw(c, x, y, w, h, level, hold),
-                self.vu_left, self.vu_right,
-                self.vu_hold_left if self.vu_peak_hold else None,
-                self.vu_hold_right if self.vu_peak_hold else None,
+                min(self.vu_left * self.vu_height_scale, 1.0),
+                min(self.vu_right * self.vu_height_scale, 1.0),
+                min(hold_left * self.vu_height_scale, 1.0) if hold_left is not None else None,
+                min(hold_right * self.vu_height_scale, 1.0) if hold_right is not None else None,
             )
             return
 
@@ -4011,25 +2671,30 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         left_x = margin
         right_x = margin * 2 + cell_width
 
-        hold_left = self.vu_hold_left if self.vu_peak_hold else None
-        hold_right = self.vu_hold_right if self.vu_peak_hold else None
+        hold_left = self.vu_hold_left if self.peak_hold else None
+        hold_right = self.vu_hold_right if self.peak_hold else None
+
+        vu_left = min(self.vu_left * self.vu_height_scale, 1.0)
+        vu_right = min(self.vu_right * self.vu_height_scale, 1.0)
+        vu_hold_left = min(hold_left * self.vu_height_scale, 1.0) if hold_left is not None else None
+        vu_hold_right = min(hold_right * self.vu_height_scale, 1.0) if hold_right is not None else None
 
         if self.vu_style == "led":
             self.draw_vu_led(
-                cr, left_x, margin, cell_width, cell_height, self.vu_left, hold_left
+                cr, left_x, margin, cell_width, cell_height, vu_left, vu_hold_left
             )
             self.draw_vu_led(
-                cr, right_x, margin, cell_width, cell_height, self.vu_right, hold_right
+                cr, right_x, margin, cell_width, cell_height, vu_right, vu_hold_right
             )
         elif self.vu_style == "needle":
-            self.draw_vu_needle(cr, left_x, margin, cell_width, cell_height, self.vu_left)
-            self.draw_vu_needle(cr, right_x, margin, cell_width, cell_height, self.vu_right)
+            self.draw_vu_needle(cr, left_x, margin, cell_width, cell_height, vu_left)
+            self.draw_vu_needle(cr, right_x, margin, cell_width, cell_height, vu_right)
         else:
             self.draw_vu_bar(
-                cr, left_x, margin, cell_width, cell_height, self.vu_left, hold_left
+                cr, left_x, margin, cell_width, cell_height, vu_left, vu_hold_left
             )
             self.draw_vu_bar(
-                cr, right_x, margin, cell_width, cell_height, self.vu_right, hold_right
+                cr, right_x, margin, cell_width, cell_height, vu_right, vu_hold_right
             )
 
         if self.show_labels:
@@ -4050,13 +2715,14 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             else:
                 zone = (0.2, 0.8, 0.3)
             if self.color_sync > 0:
-                zone = self.sync_blend(zone, palette_color("main", level))
+                main_level = 1.0 - level if self.reverse_colors else level
+                zone = self.sync_blend(zone, palette_color("main", main_level))
             return zone
 
         if self.color_mode == "solid":
             return (self.color.red, self.color.green, self.color.blue)
 
-        return palette_color(self.color_mode, level)
+        return self.mode_color(level)
 
     def set_meter_fill(self, cr, x, y, height, level, zones):
         """Source for a vertical meter bar spanning y..y+height: palettes
@@ -4071,7 +2737,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             else:
                 zone = (0.9, 0.2, 0.2)
             if self.color_sync > 0:
-                zone = self.sync_blend(zone, palette_color("main", min(level, 1.0)))
+                main_level = 1.0 - min(level, 1.0) if self.reverse_colors else min(level, 1.0)
+                zone = self.sync_blend(zone, palette_color("main", main_level))
             cr.set_source_rgb(*zone)
             return
 
@@ -4083,7 +2750,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         for step in range(9):
             t = step / 8
-            gradient.add_color_stop_rgb(t, *palette_color(self.color_mode, t))
+            gradient.add_color_stop_rgb(t, *self.mode_color(t))
 
         cr.set_source(gradient)
 
@@ -4135,7 +2802,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # Color Mode: Classic green/yellow/red zones (like a hardware
         # VU meter), Solid, or a palette running up the bar.
-        self.set_meter_fill(cr, x, y, bar_height, level, (0.7, 0.9))
+        self.set_meter_fill(cr, x, y, bar_height, level, (self.vu_yellow_zone, self.vu_red_zone))
 
         cr.rectangle(x, y + (bar_height - filled_height), bar_width, filled_height)
         cr.fill()
@@ -4143,8 +2810,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if hold_level is not None:
 
             hold_y = y + bar_height * (1.0 - min(hold_level, 1.0))
+            hold_color = self.meter_color(min(hold_level, 1.0), (self.vu_yellow_zone, self.vu_red_zone))
 
-            cr.set_source_rgba(*self.peak_hold_draw_color())
+            cr.set_source_rgba(*self.peak_hold_draw_color(base=hold_color))
             cr.rectangle(x, hold_y - 2, bar_width, 2)
             cr.fill()
 
@@ -4177,23 +2845,45 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             threshold = (i + 1) / segments
             seg_y = y + h - (i + 1) * seg_height - i * gap
 
-            color = self.meter_color(threshold, (0.7, 0.9))
+            color = self.meter_color(threshold, (self.vu_yellow_zone, self.vu_red_zone))
 
             lit = level >= threshold - 1.0 / segments
+
+            is_hold = hold_segment_index is not None and i == hold_segment_index
 
             if lit:
                 cr.set_source_rgb(*color)
             else:
                 cr.set_source_rgba(color[0], color[1], color[2], 0.12)
 
-            cr.rectangle(x, seg_y, w, seg_height)
-            cr.fill()
+            style = self.peak_hold_style
 
-            if hold_segment_index is not None and i == hold_segment_index:
-                cr.set_source_rgba(*self.peak_hold_draw_color(0.9))
-                cr.set_line_width(1.5)
-                cr.rectangle(x + 0.75, seg_y + 0.75, w - 1.5, seg_height - 1.5)
-                cr.stroke()
+            if is_hold:
+                if style == "filled":
+                    cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                    cr.rectangle(x, seg_y, w, seg_height)
+                    cr.fill()
+                elif style == "outline":
+                    cr.set_source_rgba(color[0], color[1], color[2], 0.12)
+                    cr.rectangle(x, seg_y, w, seg_height)
+                    cr.fill()
+                    cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                    cr.set_line_width(1.5)
+                    cr.rectangle(x + 0.75, seg_y + 0.75, w - 1.5, seg_height - 1.5)
+                    cr.stroke()
+                else:  # line — only the line is bright, the box stays dim
+                    cr.set_source_rgba(color[0], color[1], color[2], 0.12)
+                    cr.rectangle(x, seg_y, w, seg_height)
+                    cr.fill()
+                    cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                    bar_h = max(1.0, seg_height * 0.18 * self.vu_led_thickness)
+                    bar_y = seg_y + (seg_height - bar_h) / 2
+                    pad = 1.5
+                    cr.rectangle(x + pad, bar_y, max(1, w - pad * 2), bar_h)
+                    cr.fill()
+            else:
+                cr.rectangle(x, seg_y, w, seg_height)
+                cr.fill()
 
     def draw_vu_needle(self, cr, x, y, w, h, level):
 
@@ -4313,7 +3003,17 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.rectangle(x, y, w, h)
         cr.fill()
 
-        filled_height = h * min(level_frac, 1.0)
+        # Only draw the hold line when it's above the live level —
+        # when they overlap in the same spot the hold indicator is
+        # invisible and just leaves a ragged edge.
+        level_frac = min(level_frac, 1.0)
+        if hold_frac is not None:
+            hold_frac = min(hold_frac, 1.0)
+            show_hold = hold_frac > level_frac + 0.005
+        else:
+            show_hold = False
+
+        filled_height = h * level_frac
 
         # Same green/yellow/red convention as the VU Meter/LED
         # segments, but at dB-scaled thresholds appropriate to a peak
@@ -4325,11 +3025,14 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.rectangle(x, y + (h - filled_height), w, filled_height)
         cr.fill()
 
-        hold_y = y + h * (1.0 - min(hold_frac, 1.0))
+        if show_hold:
+            hold_y = y + h * (1.0 - hold_frac)
+            hold_color = self.meter_color(hold_frac, (0.8, 0.95))
 
-        cr.set_source_rgba(*self.peak_hold_draw_color())
-        cr.rectangle(x, hold_y - 1, w, 2)
-        cr.fill()
+            cr.set_source_rgba(*self.peak_hold_draw_color(base=hold_color))
+            hold_h = max(1.0, 2.0 * self.peak_line_thickness)
+            cr.rectangle(x, hold_y - hold_h / 2, w, hold_h)
+            cr.fill()
 
     def draw_peak_scale(self, cr, x, y, h):
 
@@ -4367,19 +3070,23 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         now = time.monotonic()
 
-        self.peak_hold_left, self.peak_hold_left_time = self.update_peak_hold(
-            self.peak_left, self.peak_hold_left, self.peak_hold_left_time, now
-        )
-        self.peak_hold_right, self.peak_hold_right_time = self.update_peak_hold(
-            self.peak_right, self.peak_hold_right, self.peak_hold_right_time, now
-        )
+        if self.peak_hold:
+            self.peak_hold_left, self.peak_hold_left_time = self.update_peak_hold(
+                self.peak_left, self.peak_hold_left, self.peak_hold_left_time, now
+            )
+            self.peak_hold_right, self.peak_hold_right_time = self.update_peak_hold(
+                self.peak_right, self.peak_hold_right, self.peak_hold_right_time, now
+            )
+
+        hold_l = self.db_frac(self.peak_hold_left) if self.peak_hold else None
+        hold_r = self.db_frac(self.peak_hold_right) if self.peak_hold else None
 
         if width > height * 1.3:
             self.draw_meter_pair_horizontal(
                 cr, width, height,
                 lambda c, x, y, w, h, level, hold: self.draw_peak_bar(c, x, y, w, h, level, hold),
                 self.db_frac(self.peak_left), self.db_frac(self.peak_right),
-                self.db_frac(self.peak_hold_left), self.db_frac(self.peak_hold_right),
+                hold_l, hold_r,
             )
             return
 
@@ -4396,11 +3103,11 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.draw_peak_bar(
             cr, left_x, margin, cell_width, cell_height,
-            self.db_frac(self.peak_left), self.db_frac(self.peak_hold_left)
+            self.db_frac(self.peak_left), hold_l
         )
         self.draw_peak_bar(
             cr, right_x, margin, cell_width, cell_height,
-            self.db_frac(self.peak_right), self.db_frac(self.peak_hold_right)
+            self.db_frac(self.peak_right), hold_r
         )
 
         if self.show_labels:
@@ -4454,15 +3161,29 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             c1, c2 = self.catmull_rom_control_points(p0, p1, p2, p3)
             cr.curve_to(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1])
 
-    # Same smooth curve, but each segment gets its own color/stroke()
-    # call - for the "rainbow comet trail" color mode, which needs a
-    # color that changes along the trace's length.
+    # Same smooth curve with a color that changes along the trace's
+    # length - for the "rainbow comet trail" color mode. Same-color
+    # runs (the per-point level quantized to RAINBOW_RUN_STEPS
+    # buckets) are stroked as one path instead of one stroke() per
+    # segment: the curve geometry is built from exactly the same
+    # control points as the per-segment version, so the trace shape is
+    # identical - only the color switches at run boundaries.
     def stroke_smooth_path_rainbow(self, cr, points, opacity):
 
         n = len(points)
 
         if n < 2:
             return
+
+        run_key = rainbow_run_key(0.0)
+        cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
+        cr.move_to(*points[0])
+
+        # Inlined rainbow_run_key arithmetic (i / (n-2) is 0..1 by
+        # construction here, so no clamp is needed): a Python function
+        # call per point was the loop's own biggest cost once the
+        # stroke-per-point overhead was gone.
+        denom = max(1, n - 2)
 
         for i in range(n - 1):
 
@@ -4471,8 +3192,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             p2 = points[i + 1]
             p3 = points[i + 2] if i + 2 < n else points[i + 1]
 
-            cr.set_source_rgba(*self.mode_color(i / max(1, n - 2)), opacity)
-            cr.move_to(*p1)
+            key = i * RAINBOW_RUN_STEPS // denom
+
+            if key != run_key:
+                cr.stroke()
+                cr.set_source_rgba(*self.mode_color(rainbow_run_level(key)), opacity)
+                cr.move_to(*p1)
+                run_key = key
 
             if n == 2:
                 cr.line_to(*p2)
@@ -4480,7 +3206,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 c1, c2 = self.catmull_rom_control_points(p0, p1, p2, p3)
                 cr.curve_to(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1])
 
-            cr.stroke()
+        cr.stroke()
 
     # The original plain polyline, kept as an option (Curved Lines
     # toggle) rather than replacing it outright.
@@ -4501,12 +3227,33 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if n < 2:
             return
 
+        # Same run-merging as stroke_smooth_path_rainbow: consecutive
+        # points whose quantized level lands in the same bucket share
+        # one stroke; each run starts at the previous run's last point
+        # so the polyline stays gapless.
+        run_key = rainbow_run_key(0.0)
+        cr.set_source_rgba(*self.mode_color(rainbow_run_level(run_key)), opacity)
+        cr.move_to(*points[0])
+
+        # Inlined rainbow_run_key arithmetic (see
+        # stroke_smooth_path_rainbow): a Python function call per
+        # point was the loop's own biggest cost once the
+        # stroke-per-point overhead was gone.
+        denom = max(1, n - 1)
+
         for i in range(1, n):
 
-            cr.set_source_rgba(*self.mode_color(i / max(1, n - 1)), opacity)
-            cr.move_to(*points[i - 1])
+            key = i * RAINBOW_RUN_STEPS // denom
+
+            if key != run_key:
+                cr.stroke()
+                cr.set_source_rgba(*self.mode_color(rainbow_run_level(key)), opacity)
+                cr.move_to(*points[i - 1])
+                run_key = key
+
             cr.line_to(*points[i])
-            cr.stroke()
+
+        cr.stroke()
 
     def draw_xy_scope(self, cr, width, height):
 
@@ -4514,7 +3261,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         cx = width / 2
         cy = height / 2
-        scale = (min(width, height) / 2 - 8) * self.scope_zoom
+        base = min(width, height) / 2 - 8
+        scale_x = base * self.scope_scale_x
+        scale_y = base * self.scope_scale_y
 
         if self.show_labels:
 
@@ -4559,13 +3308,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             # horizontal.
             k = 0.70710678
             points = [
-                (cx + (self.left[i] - self.right[i]) * k * scale,
-                 cy - (self.left[i] + self.right[i]) * k * scale)
+                (cx + (self.left[i] - self.right[i]) * k * scale_x,
+                 cy - (self.left[i] + self.right[i]) * k * scale_y)
                 for i in indices
             ]
         else:
             points = [
-                (cx + self.left[i] * scale, cy - self.right[i] * scale)
+                (cx + self.left[i] * scale_x, cy - self.right[i] * scale_y)
                 for i in indices
             ]
 
@@ -4647,20 +3396,56 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if self.color_mode not in ("solid", "classic"):
 
+            # Run-merged rainbow trace (see RAINBOW_RUN_STEPS): same
+            # geometry as the per-point version - each run starts at
+            # the previous run's last point - but one stroke per
+            # same-color run instead of one per point. The run-key
+            # arithmetic is inlined (a function call per point was
+            # the loop's own biggest cost once strokes were merged).
             prev_px, prev_py = None, None
+            run_key = None
+            lengthwise = self.scope_gradient_direction != "vertical"
+            denom = max(1, count - 1)
 
             for i in range(count):
 
                 px = x + (i / (count - 1)) * w
                 py = y + h / 2 - samples[start + i] * (h / 2 * 0.9)
 
-                if prev_px is not None:
-                    cr.set_source_rgba(*self.mode_color(i / (count - 1)), opacity)
+                if lengthwise:
+                    # Color by position along the trace (0..1).
+                    key = i * RAINBOW_RUN_STEPS // denom
+                else:
+                    # Color by amplitude deviation from centre (0 = zero
+                    # crossing, 1 = positive or negative peak). Reverse
+                    # flips which end of the palette is at the centre.
+                    level = abs(samples[start + i])
+                    key = (
+                        RAINBOW_RUN_STEPS if level >= 1.0
+                        else int(level * RAINBOW_RUN_STEPS)
+                    )
+
+                if prev_px is None:
+                    run_key = key
+                    cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), opacity
+                    )
+                    cr.move_to(px, py)
+                elif key != run_key:
+                    cr.stroke()
+                    run_key = key
+                    cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), opacity
+                    )
                     cr.move_to(prev_px, prev_py)
                     cr.line_to(px, py)
-                    cr.stroke()
+                else:
+                    cr.line_to(px, py)
 
                 prev_px, prev_py = px, py
+
+            if prev_px is not None:
+                cr.stroke()
 
         else:
 
@@ -4737,6 +3522,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             or self.vector_surface.get_width() != width
             or self.vector_surface.get_height() != height
         ):
+            if self.vector_surface is not None:
+                self.vector_surface.finish()
             self.vector_surface = cairo.ImageSurface(
                 cairo.FORMAT_ARGB32, max(1, width), max(1, height)
             )
@@ -4777,7 +3564,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # reaches sqrt(2) - divide that out so the full-scale diamond
         # (|L|, |R| <= 1) just touches the edges. It used to be plotted
         # sqrt(2) too big, so loud passages ran into the boundary.
-        scale = radius / math.sqrt(2) * self.scope_zoom
+        base = radius / math.sqrt(2)
+        scale_x = base * self.scope_scale_x
+        scale_y = base * self.scope_scale_y
 
         if self.vector_auto_gain and count:
             peak = max(
@@ -4791,7 +3580,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
             # Loudest recent point at ~80% of the way to the edge; at
             # most 8x for near-silence.
-            scale *= min(8.0, 0.8 * math.sqrt(2) / max(self.vector_envelope, 0.8 * math.sqrt(2) / 8.0))
+            gain = min(8.0, 0.8 * math.sqrt(2) / max(self.vector_envelope, 0.8 * math.sqrt(2) / 8.0))
+            scale_x *= gain
+            scale_y *= gain
 
         # Rotated 45° from a plain L/R plot - Mid ((L+R)/sqrt(2)) on
         # the vertical axis, Side ((L-R)/sqrt(2)) on the horizontal -
@@ -4803,6 +3594,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # glance" meaning.
         half_dot = self.vector_dot_size / 2
         rainbow = self.color_mode not in ("solid", "classic")
+        run_key = None    # current rainbow run bucket (see the loop below)
+        denom = max(1, count - 1)    # for the inlined run-key arithmetic
 
         if not rainbow:
             trail_cr.set_source_rgba(
@@ -4814,31 +3607,44 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             mid = (self.left[i] + self.right[i]) * 0.70710678
             side = (self.left[i] - self.right[i]) * 0.70710678
 
-            px = cx + side * scale
-            py = cy - mid * scale
+            px = cx + side * scale_x
+            py = cy - mid * scale_y
 
             if rainbow:
                 # Colored by sample index within the current chunk,
                 # not position in the M/S plane - a moving rainbow
                 # cycling through the cloud over time, rather than a
                 # fixed color-by-location scheme that would fight the
-                # persistence trail's own sense of "recent."
-                trail_cr.set_source_rgba(
-                    *self.mode_color(i / max(1, count - 1)), 0.85
-                )
+                # persistence trail's own sense of "recent." The index
+                # only ever rises, so consecutive dots almost always
+                # quantize into the same RAINBOW_RUN_STEPS bucket and
+                # fill as one run (one fill() per run of dots instead
+                # of one per dot - the index-ordered sweep makes this
+                # the ideal run-merging case). Key arithmetic inlined,
+                # as in the other rainbow loops.
+                key = i * RAINBOW_RUN_STEPS // denom
+
+                if key != run_key:
+                    if run_key is not None:
+                        trail_cr.fill()
+                    trail_cr.set_source_rgba(
+                        *self.mode_color(rainbow_run_level(key)), 0.85
+                    )
+                    run_key = key
+
                 trail_cr.rectangle(
                     px - half_dot, py - half_dot,
                     self.vector_dot_size, self.vector_dot_size
                 )
-                trail_cr.fill()
             else:
                 trail_cr.rectangle(
                     px - half_dot, py - half_dot,
                     self.vector_dot_size, self.vector_dot_size
                 )
 
-        if not rainbow:
-            trail_cr.fill()
+        # Fill whatever the loop left on the path: the last rainbow run's
+        # dots, or the whole single-color cloud.
+        trail_cr.fill()
 
         cr.set_source_surface(self.vector_surface, 0, 0)
         cr.paint()
@@ -4858,12 +3664,14 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # Full-scale reference: where |L| or |R| reaches 1 (without
         # Auto Gain the cloud can't go past it).
         if not self.vector_auto_gain:
-            edge = radius * self.scope_zoom
+            base_edge = radius / math.sqrt(2)
+            edge_x = base_edge * self.scope_scale_x
+            edge_y = base_edge * self.scope_scale_y
             cr.set_source_rgba(*self.canvas_foreground_rgba(0.12))
-            cr.move_to(cx, cy - edge)
-            cr.line_to(cx + edge, cy)
-            cr.line_to(cx, cy + edge)
-            cr.line_to(cx - edge, cy)
+            cr.move_to(cx, cy - edge_y)
+            cr.line_to(cx + edge_x, cy)
+            cr.line_to(cx, cy + edge_y)
+            cr.line_to(cx - edge_x, cy)
             cr.close_path()
             cr.stroke()
 
@@ -5014,7 +3822,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 Gtk.TextDirection.NONE, 0
             )
 
-            icon_file = paintable.get_file()
+            icon_file = paintable.get_file() if paintable is not None else None
 
             if icon_file is not None and icon_file.get_path():
                 pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
@@ -5360,7 +4168,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if len(self.spectrum_buffer) == FFT_SIZE:
 
-            magnitudes = spectrum_magnitudes(self.spectrum_buffer)
+            magnitudes = self.current_magnitudes()
 
             new_levels = self.bars_from_magnitudes(magnitudes, bar_count)
 
@@ -5369,7 +4177,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     new_levels[i], self.bar_levels[i] * self.decay
                 )
 
-            if self.spectrum_peak_hold:
+            if self.peak_hold:
 
                 # A small lagging cap above each bar - jumps to a new
                 # peak instantly, lingers, then falls back down on its
@@ -5416,30 +4224,145 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             filled = bar_height * min(level, 1.0) * self.spectrum_height_scale
 
             if rainbow:
-                # By position across the frequency axis (a fixed hue
-                # per bar) rather than by that bar's own level - the
-                # classic "rainbow spectrum analyzer" look, a stable
-                # gradient across the bars rather than colors
-                # flickering with loudness.
-                cr.set_source_rgb(*self.mode_color(i / max(1, bar_count - 1)))
+                if self.spectrum_gradient_direction == "vertical":
+                    # Palette mapped to height inside each bar.
+                    gradient = cairo.LinearGradient(0, margin + bar_height, 0, margin)
+                    for step in range(9):
+                        t = step / 8
+                        gradient.add_color_stop_rgb(t, *self.mode_color(t))
+                    cr.set_source(gradient)
+                else:
+                    # Classic lengthwise: one fixed hue per bar.
+                    cr.set_source_rgb(*self.mode_color(i / max(1, bar_count - 1)))
 
             cr.rectangle(x, margin + (bar_height - filled), bar_width, filled)
             cr.fill()
 
-            if self.spectrum_peak_hold and i < len(self.spectrum_bar_holds):
+            if self.peak_hold and i < len(self.spectrum_bar_holds):
 
                 hold_height = (
                     bar_height * min(self.spectrum_bar_holds[i], 1.0)
                     * self.spectrum_height_scale
                 )
                 hold_y = margin + (bar_height - hold_height)
+                if rainbow:
+                    if self.spectrum_gradient_direction == "vertical":
+                        hold_level_frac = min(self.spectrum_bar_holds[i], 1.0) * self.spectrum_height_scale
+                        bar_color = self.mode_color(min(hold_level_frac, 1.0))
+                    else:
+                        bar_color = self.mode_color(i / max(1, bar_count - 1))
+                else:
+                    bar_color = (self.color.red, self.color.green, self.color.blue)
 
-                cr.set_source_rgba(*self.peak_hold_draw_color())
+                cr.set_source_rgba(*self.peak_hold_draw_color(base=bar_color))
                 cr.rectangle(x, hold_y - 2, bar_width, 2)
                 cr.fill()
 
                 if not rainbow:
                     cr.set_source_rgb(self.color.red, self.color.green, self.color.blue)
+
+    def render_spectrum_led(self, cr, width, height):
+
+        # A discrete, hardware-style meter - the same segment logic as
+        # draw_vu_led, just per-bar across the spectrum instead of
+        # a single VU meter column.
+        bar_count = self.num_bars
+        margin, gap, bar_width = self.spectrum_bar_layout(width, bar_count)
+        bar_height = height - margin * 2
+
+        segments = max(2, self.spectrum_led_segments)
+        seg_gap = min(3, bar_height / segments / 4)
+        seg_height = (bar_height - seg_gap * (segments - 1)) / segments
+
+        rainbow = self.color_mode not in ("solid", "classic")
+
+        # Colors are computed once per frame, not once per (bar,
+        # segment): lengthwise gives every segment of a bar the same
+        # color (one per bar), and otherwise meter_color depends only
+        # on the segment's threshold, not the bar (one per segment).
+        # Per-segment calls profiled as ~674 color_mode/meter_color
+        # invocations per frame - the LED style's biggest Python cost
+        # (see docs/mini-viz-cpu-efficiency.md).
+        lengthwise = rainbow and self.spectrum_gradient_direction == "lengthwise"
+
+        if lengthwise:
+            bar_colors = [
+                self.mode_color(i / max(1, bar_count - 1))
+                for i in range(bar_count)
+            ]
+        else:
+            zones = (self.spectrum_yellow_zone, self.spectrum_red_zone)
+            seg_colors = [
+                self.meter_color((s + 1) / segments, zones)
+                for s in range(segments)
+            ]
+
+        for i, level in enumerate(self.bar_levels):
+
+            x = margin + i * (bar_width + gap)
+            level = min(level, 1.0) * self.spectrum_height_scale
+
+            hold_segment_index = None
+
+            if self.peak_hold and i < len(self.spectrum_bar_holds):
+                hold = min(self.spectrum_bar_holds[i] * self.spectrum_height_scale, 1.0)
+                hold_segment_index = min(
+                    segments - 1, int(hold * segments)
+                )
+
+            for s in range(segments):
+
+                threshold = (s + 1) / segments
+                seg_y = margin + bar_height - (s + 1) * seg_height - s * seg_gap
+
+                if lengthwise:
+                    color = (
+                        bar_colors[i] if i < len(bar_colors)
+                        else self.mode_color(1.0)
+                    )
+                else:
+                    color = seg_colors[s]
+
+                lit = level >= threshold - 1.0 / segments
+
+                is_hold = hold_segment_index is not None and s == hold_segment_index
+
+                if lit:
+                    cr.set_source_rgb(*color)
+                else:
+                    cr.set_source_rgba(color[0], color[1], color[2], 0.12)
+
+                style = self.peak_hold_style
+
+                if is_hold:
+                    if style == "filled":
+                        cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                        cr.rectangle(x, seg_y, bar_width, seg_height)
+                        cr.fill()
+                    elif style == "outline":
+                        cr.set_source_rgba(color[0], color[1], color[2], 0.12)
+                        cr.rectangle(x, seg_y, bar_width, seg_height)
+                        cr.fill()
+                        cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                        cr.set_line_width(1.5)
+                        cr.rectangle(
+                            x + 0.75, seg_y + 0.75,
+                            bar_width - 1.5, seg_height - 1.5
+                        )
+                        cr.stroke()
+                    else:  # line — only the line is bright, the box stays dim
+                        cr.set_source_rgba(color[0], color[1], color[2], 0.12)
+                        cr.rectangle(x, seg_y, bar_width, seg_height)
+                        cr.fill()
+                        cr.set_source_rgba(*self.peak_hold_draw_color(0.9, base=color))
+                        bar_h = max(1.0, seg_height * 0.18 * self.spectrum_led_thickness)
+                        bar_y = seg_y + (seg_height - bar_h) / 2
+                        pad = 1.5
+                        cr.rectangle(x + pad, bar_y, max(1, bar_width - pad * 2), bar_h)
+                        cr.fill()
+                else:
+                    cr.rectangle(x, seg_y, bar_width, seg_height)
+                    cr.fill()
 
     def render_spectrum_smooth(self, cr, width, height):
 
@@ -5493,12 +4416,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if self.color_mode not in ("solid", "classic"):
 
-            # A real left-to-right rainbow gradient fill (Cairo's own
-            # LinearGradient), rather than per-bar solid fills the way
-            # render_spectrum_bars does it - there's no per-bar
-            # boundary left to color independently once this is one
-            # continuous filled shape.
-            gradient = cairo.LinearGradient(margin, 0, margin + inner_width, 0)
+            # Rainbow gradient fill. Direction follows the user's
+            # preference: vertical (height-mapped) or lengthwise
+            # (left-to-right across the frequency axis).
+            if self.spectrum_gradient_direction == "vertical":
+                gradient = cairo.LinearGradient(0, baseline_y, 0, margin)
+            else:
+                gradient = cairo.LinearGradient(margin, 0, margin + inner_width, 0)
 
             stops = 8
 
@@ -5519,7 +4443,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.set_line_width(1.2)
         cr.stroke()
 
-        if self.spectrum_peak_hold:
+        if self.peak_hold:
 
             for i, hold in enumerate(self.spectrum_bar_holds):
 
@@ -5528,8 +4452,16 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
                 x = margin + inner_width * (i / (bar_count - 1))
                 y = baseline_y - bar_height * min(hold, 1.0) * self.spectrum_height_scale
+                if self.color_mode not in ("solid", "classic"):
+                    if self.spectrum_gradient_direction == "vertical":
+                        hold_frac = min(hold, 1.0) * self.spectrum_height_scale
+                        bar_color = self.mode_color(min(hold_frac, 1.0))
+                    else:
+                        bar_color = self.mode_color(i / max(1, bar_count - 1))
+                else:
+                    bar_color = (self.color.red, self.color.green, self.color.blue)
 
-                cr.set_source_rgba(*self.peak_hold_draw_color(0.8))
+                cr.set_source_rgba(*self.peak_hold_draw_color(0.8, base=bar_color))
                 cr.rectangle(x - 3, y - 1, 6, 2)
                 cr.fill()
 
@@ -5550,7 +4482,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.last_spectrogram_frame_time = now
 
-        magnitudes = spectrum_magnitudes(self.spectrum_buffer)
+        magnitudes = self.current_magnitudes()
 
         self.spectrogram_append_count += 1
         self.spectrogram_columns.append(
@@ -5626,6 +4558,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if surface is None or key != self.spectrogram_image_key:
 
+            if surface is not None:
+                surface.finish()
             surface = cairo.ImageSurface(
                 cairo.FORMAT_ARGB32, SPECTROGRAM_COLUMNS, max(1, self.num_bars)
             )
@@ -5712,7 +4646,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.last_terrain_frame_time = now
 
-        magnitudes = spectrum_magnitudes(self.spectrum_buffer)
+        magnitudes = self.current_magnitudes()
 
         self.terrain_rows.append(self.bars_from_magnitudes(magnitudes, bin_count))
         self.terrain_dirty = True
@@ -5740,6 +4674,57 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cy = height / 2 - (min(ys) + max(ys)) / 2 * scale + pan_y * height
 
         return cx, cy, scale
+
+    @staticmethod
+    def reuse_surface(surface, width, height):
+        """(surface, context) for a fresh, fully transparent ARGB32
+        image of this size - the existing one cleared if its size still
+        matches. The 3D kinds re-render ~12 times a second; allocating
+        (and page-faulting in) a new window-sized image every time was
+        pure churn."""
+
+        width, height = max(1, width), max(1, height)
+
+        if (
+            surface is not None
+            and surface.get_width() == width
+            and surface.get_height() == height
+        ):
+            cr = cairo.Context(surface)
+            cr.set_operator(cairo.OPERATOR_CLEAR)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_OVER)
+            return surface, cr
+
+        if surface is not None:
+            surface.finish()
+
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+
+        return surface, cairo.Context(surface)
+
+    @staticmethod
+    def projection_terms(count, cx, cy, scale, azimuth, elevation):
+        """Per-axis-position terms of project_3d_point, for projecting
+        a whole count x count-style grid without a method call per
+        point. The projection is linear (no perspective divide), so
+        for grid coordinate u = (i / (count - 1) - 0.5) * 2:
+
+            screen_x = cx + scale * (x * cos_a - y * sin_a)
+            ry       = x * sin_a + y * cos_a
+            screen_y = cy - scale * (ry * sin_e + z * cos_e)
+            depth    = ry * cos_e - z * sin_e
+
+        Returns (us, cos_a, sin_a, cos_e, sin_e): the grid coordinates
+        and the trig, for callers to combine inline."""
+
+        us = [(i / max(1, count - 1) - 0.5) * 2 for i in range(count)]
+
+        return (
+            us,
+            math.cos(azimuth), math.sin(azimuth),
+            math.cos(elevation), math.sin(elevation),
+        )
 
     def project_3d_point(self, x, y, z, cx, cy, scale, azimuth, elevation):
 
@@ -5783,10 +4768,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def render_terrain_surface(self, width, height):
 
-        self.terrain_surface = cairo.ImageSurface(
-            cairo.FORMAT_ARGB32, max(1, width), max(1, height)
-        )
-        cr = cairo.Context(self.terrain_surface)
+        self.terrain_surface, cr = self.reuse_surface(self.terrain_surface, width, height)
 
         self.paint_background(cr)
 
@@ -5794,6 +4776,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if not rows:
             self.terrain_dirty = False
+            self.terrain_colors_stale = False
             return
 
         row_count = len(rows)
@@ -5807,31 +4790,34 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # rotated depth (used for the back-to-front sort below) is the
         # same for every point in it - only the first point's depth
         # needs computing per row, not one sort key per point.
+        # project_3d_point, inlined (see projection_terms): this runs
+        # for every point of every row on every new row, ~12x a second.
+        xs, cos_a, sin_a, cos_e, sin_e = self.projection_terms(
+            bin_count, cx, cy, scale, self.terrain_azimuth, self.terrain_elevation
+        )
+        ys = self.projection_terms(row_count, cx, cy, scale, 0.0, 0.0)[0]
+        screen_xs = [cx + scale * x * cos_a for x in xs]
+        ry_xs = [x * sin_a for x in xs]
+        z_scale = scale * cos_e
         projected_rows = []
 
         for row_index, levels in enumerate(rows):
 
-            y = (row_index / max(1, row_count - 1) - 0.5) * 2
+            y = ys[row_index]
+            x_shift = -scale * y * sin_a
+            ry_y = y * cos_a
 
-            points = []
-
-            for bin_index, level in enumerate(levels):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                points.append(self.project_3d_point(
-                    x, y, level, cx, cy, scale,
-                    self.terrain_azimuth, self.terrain_elevation
-                ))
-
-            base_points = []
-
-            for bin_index in range(bin_count):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                base_points.append(self.project_3d_point(
-                    x, y, 0.0, cx, cy, scale,
-                    self.terrain_azimuth, self.terrain_elevation
-                ))
+            # Baseline (z = 0) first; the ridge is the same points
+            # lifted by each level.
+            base_points = [
+                (sx + x_shift, cy - scale * (ry + ry_y) * sin_e)
+                for sx, ry in zip(screen_xs, ry_xs)
+            ]
+            points = [
+                (bx, by - level * z_scale)
+                for (bx, by), level in zip(base_points, levels)
+            ]
+            row_depth = (ry_xs[0] + ry_y) * cos_e - levels[0] * sin_e
 
             # This row's own peak (not average) loudness, mapped
             # through a color scale - a genuine elevation-style color
@@ -5859,7 +4845,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     scaled_peak_level, self.terrain_color_lo, self.terrain_color_hi
                 )
 
-            projected_rows.append((points[0][2], points, base_points, row_color))
+            projected_rows.append((row_depth, points, base_points, row_color))
 
         # Painter's algorithm: farthest rows (smallest depth) drawn
         # first, nearest (largest depth) drawn last, on top - correct
@@ -5877,10 +4863,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             # rotatable camera here instead of stacked flat in 2D.
             cr.move_to(points[0][0], points[0][1])
 
-            for px, py, _ in points[1:]:
+            for px, py in points[1:]:
                 cr.line_to(px, py)
 
-            for px, py, _ in reversed(base_points):
+            for px, py in reversed(base_points):
                 cr.line_to(px, py)
 
             cr.close_path()
@@ -5906,12 +4892,14 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             cr.new_path()
             cr.move_to(points[0][0], points[0][1])
 
-            for px, py, _ in points[1:]:
+            for px, py in points[1:]:
                 cr.line_to(px, py)
 
             cr.stroke()
 
+        # Any render picks up the current colors, stale or not.
         self.terrain_dirty = False
+        self.terrain_colors_stale = False
 
     def draw_3d_axes(
         self, cr, cx, cy, scale, azimuth, elevation, z_length, z_label
@@ -5964,12 +4952,22 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.update_terrain_rows()
 
+        # Color-only staleness re-renders no faster than the row
+        # cadence (see terrain_colors_stale); everything else renders
+        # immediately.
+        now = time.monotonic()
+
         if (
             self.terrain_dirty
             or self.terrain_surface is None
             or self.terrain_surface.get_width() != width
             or self.terrain_surface.get_height() != height
+            or (
+                self.terrain_colors_stale
+                and now - self.terrain_render_time >= TERRAIN_FRAME_INTERVAL
+            )
         ):
+            self.terrain_render_time = now
             self.render_terrain_surface(width, height)
 
         cr.set_source_surface(self.terrain_surface, 0, 0)
@@ -6001,17 +4999,14 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.last_waterfall_frame_time = now
 
-        magnitudes = spectrum_magnitudes(self.spectrum_buffer)
+        magnitudes = self.current_magnitudes()
 
         self.waterfall_rows.append(self.bars_from_magnitudes(magnitudes, bin_count))
         self.waterfall_dirty = True
 
     def render_waterfall_surface(self, width, height):
 
-        self.waterfall_surface = cairo.ImageSurface(
-            cairo.FORMAT_ARGB32, max(1, width), max(1, height)
-        )
-        cr = cairo.Context(self.waterfall_surface)
+        self.waterfall_surface, cr = self.reuse_surface(self.waterfall_surface, width, height)
 
         self.paint_background(cr)
 
@@ -6019,6 +5014,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if len(rows) < 2:
             self.waterfall_dirty = False
+            self.waterfall_colors_stale = False
             return
 
         row_count = len(rows)
@@ -6062,21 +5058,30 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 for levels in rows
             ]
 
+        # project_3d_point, inlined (see projection_terms).
+        xs, cos_a, sin_a, cos_e, sin_e = self.projection_terms(
+            bin_count, cx, cy, scale, self.waterfall_azimuth, self.waterfall_elevation
+        )
+        ys = self.projection_terms(row_count, cx, cy, scale, 0.0, 0.0)[0]
+        screen_xs = [cx + scale * x * cos_a for x in xs]
+        ry_xs = [x * sin_a for x in xs]
+        height_scale = self.waterfall_height_scale
         grid = []
 
         for row_index in range(row_count):
 
-            y = (row_index / max(1, row_count - 1) - 0.5) * 2
+            y = ys[row_index]
+            x_shift = -scale * y * sin_a
+            ry_y = y * cos_a
             row_points = []
-            levels = rows[row_index]
 
-            for bin_index in range(bin_count):
-
-                x = (bin_index / max(1, bin_count - 1) - 0.5) * 2
-                z = levels[bin_index] * self.waterfall_height_scale
-                row_points.append(self.project_3d_point(
-                    x, y, z, cx, cy, scale,
-                    self.waterfall_azimuth, self.waterfall_elevation
+            for sx, ry_x, level in zip(screen_xs, ry_xs, rows[row_index]):
+                ry = ry_x + ry_y
+                z = level * height_scale
+                row_points.append((
+                    sx + x_shift,
+                    cy - scale * (ry * sin_e + z * cos_e),
+                    ry * cos_e - z * sin_e,
                 ))
 
             grid.append(row_points)
@@ -6125,12 +5130,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # tall peak) could still get drawn *after*, and therefore on
         # top of, a nearer quad's already-painted fill. Reported from
         # real use as stray wireframe lines cutting across tall peaks.
-        # Interleaving fixes it at the cost of switching antialiasing
-        # twice per quad instead of twice total - fine given the
-        # bounded quad count here.
-        for depth, p1, p2, p3, p4, color in quads:
+        # The outline is drawn without antialiasing too: an
+        # antialiased stroke per quad was about half the whole render
+        # (~6 of ~12 ms per row at the default size), a crisp 1 px
+        # line is ~4x cheaper and reads the same as a texture.
+        textured = self.waterfall_textured
+        cr.set_antialias(cairo.ANTIALIAS_NONE)
+        cr.set_line_width(1.0)
 
-            cr.set_antialias(cairo.ANTIALIAS_NONE)
+        for depth, p1, p2, p3, p4, color in quads:
 
             cr.move_to(p1[0], p1[1])
             cr.line_to(p2[0], p2[1])
@@ -6139,19 +5147,19 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             cr.close_path()
 
             cr.set_source_rgb(*color)
-            cr.fill_preserve()
 
-            if self.waterfall_textured:
-                cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
+            if textured:
+                cr.fill_preserve()
                 cr.set_source_rgba(0, 0, 0, 0.35)
-                cr.set_line_width(1.0)
                 cr.stroke()
             else:
-                cr.new_path()
+                cr.fill()
 
         cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
 
+        # Any render picks up the current colors, stale or not.
         self.waterfall_dirty = False
+        self.waterfall_colors_stale = False
 
     def draw_waterfall(self, cr, width, height):
 
@@ -6159,12 +5167,20 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.update_waterfall_rows()
 
+        # Same color-stale cadence gate as draw_terrain above.
+        now = time.monotonic()
+
         if (
             self.waterfall_dirty
             or self.waterfall_surface is None
             or self.waterfall_surface.get_width() != width
             or self.waterfall_surface.get_height() != height
+            or (
+                self.waterfall_colors_stale
+                and now - self.waterfall_render_time >= WATERFALL_FRAME_INTERVAL
+            )
         ):
+            self.waterfall_render_time = now
             self.render_waterfall_surface(width, height)
 
         cr.set_source_surface(self.waterfall_surface, 0, 0)
@@ -6275,7 +5291,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.last_pipes_band_frame_time = now
 
-        magnitudes = spectrum_magnitudes(self.spectrum_buffer)
+        magnitudes = self.current_magnitudes()
 
         for i, (f_lo, f_hi) in enumerate(PIPES_BANDS):
 
@@ -6414,10 +5430,11 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # purely so the value itself doesn't grow forever).
         if self.pipes_auto_rotate and not self.pipes_dragging:
 
+            direction = getattr(self, "pipes_rotate_direction", 1)
             self.pipes_azimuth = (
                 self.pipes_azimuth
                 + math.radians(self.pipes_rotate_speed + self.pipes_beat_spin_boost)
-                * dt
+                * dt * direction
             ) % (2 * math.pi)
 
             self.pipes_elevation = max(
@@ -6823,11 +5840,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def on_key_pressed(self, controller, keyval, keycode, state):
 
-        if keyval == Gdk.KEY_Escape and self.settings_split.get_show_sidebar():
-            self.settings_split.set_show_sidebar(False)
-            return True
-
-        if self.kind in VIEW_KINDS and not self.settings_split.get_show_sidebar():
+        if self.kind in VIEW_KINDS:
             step = math.radians(5)
             moves = {
                 Gdk.KEY_Left: (step, 0), Gdk.KEY_Right: (-step, 0),
@@ -6866,14 +5879,18 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             GLib.source_remove(self.square_timer)
             self.square_timer = None
 
-        if self.settings_window is not None:
-            settings_window, self.settings_window = self.settings_window, None
-            settings_window.destroy()
+        if getattr(self, "_dirty_timer", None) is not None:
+            GLib.source_remove(self._dirty_timer)
+            self._dirty_timer = None
 
         for key in list(self.effective_signatures):
             PALETTE_STOPS.pop(key, None)
             _PALETTE_LUTS.pop(key, None)
         self.effective_signatures.clear()
+
+        if self.settings_dialog is not None:
+            settings_dialog, self.settings_dialog = self.settings_dialog, None
+            settings_dialog.close()
 
         if self.context_menu is not None:
             self.context_menu.unparent()
@@ -6893,6 +5910,23 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if self.pipes_timer:
             GLib.source_remove(self.pipes_timer)
             self.pipes_timer = None
+
+        # Release heavy Cairo surfaces and caches immediately.
+        self.vector_surface = None
+        self.spectrogram_image = None
+        self.spectrogram_image_key = None
+        self.terrain_surface = None
+        self.waterfall_surface = None
+        self._icon_cache_key = None
+        self._icon_pixbuf = None
+        self._dvd_logo_cache.clear()
+
+        # Detach gesture controllers from child widgets so their
+        # callbacks (bound to this window) are released before teardown.
+        for widget in (self.drawing_area, self.header):
+            if widget is not None:
+                for controller in list(widget.observe_controllers()):
+                    widget.remove_controller(controller)
 
         self.primary.aux_window_closed(self.kind)
 

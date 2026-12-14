@@ -24,6 +24,7 @@ import threading
 import time
 import array
 import math
+from collections import deque
 from pathlib import Path
 
 gi.require_version("Gst", "1.0")
@@ -33,8 +34,8 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
-from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings
-from melange.mini_visualizer_base import palette_color
+from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS
+from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT
 from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
 from melange.preset_manager import PresetManager
@@ -143,13 +144,17 @@ class PresetTreeNode(GObject.Object):
 
     __gtype_name__ = "MelangePresetTreeNode"
 
-    def __init__(self, title, preset_name=None, children=None):
+    def __init__(self, title, preset_name=None, level=None):
 
         super().__init__()
 
         self.title = title
         self.preset_name = preset_name  # None for a folder
-        self.children = children or []
+        # A folder's contents as build_preset_tree_nodes' nested dict
+        # ({subfolder: {...}, None: [preset names]}); its child nodes
+        # are only made when it's expanded (preset_tree_children), not
+        # ~10,000 GObjects up front.
+        self.level = level
 
 # Must match the Preferences controls' own defaults (Cycle Interval 30s,
 # no jitter, Shuffle on, Transition Blend Time 3s).
@@ -216,6 +221,12 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.pointer_over_visualizer = False
         self.opacity_fade_timer = None
         self.now_playing_enabled = False
+
+        # How often the main visualizer frame is sampled for color
+        # (seconds). Lower = smoother color transitions in synced mini
+        # visualizers and Now Playing, but slightly more GPU work.
+        self.color_sample_interval = 0.15
+
         self.now_playing_placement = "bottom-left"
         self.now_playing_info = None
         self.now_playing_art_token = 0
@@ -253,6 +264,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.change_preset_on_new_song = False
         self.last_song_key = None
 
+        # Now Playing > Style: "always show placeholder icon instead of real artwork".
+        self.now_playing_always_show_placeholder = False
+
         # Preferences > Window: the preset's name in the title bar.
         self.show_preset_in_title = True
 
@@ -263,7 +277,15 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.now_playing_bg_source = "custom"
 
         # Now Playing > Style > Placeholder Icon: "note" or "player".
-        self.now_playing_placeholder_style = "note"
+        self.now_playing_placeholder_style = "auto"
+
+        # Now Playing > Content: keep the card visible even when no
+        # track is playing, with a "Nothing playing" placeholder.
+        self.now_playing_persist_when_idle = False
+
+        # Now Playing > Content: custom image file to use instead of
+        # the MPRIS-provided artwork.
+        self.now_playing_art_override_path = None
 
         # Now Playing > Style: the card's background (Show Background on).
         self.now_playing_bg_color = Gdk.RGBA()
@@ -318,6 +340,8 @@ class MelangeWindow(Adw.ApplicationWindow):
             )
             self.projectm_view.on_beat = self.on_projectm_beat
             self.projectm_view.on_colors = self.on_projectm_colors
+            self.projectm_view.colors_wanted = self.main_colors_wanted
+            self.projectm_view.color_sample_interval = self.color_sample_interval
             visualizer = self.projectm_view
         else:
             print("Visualizer unavailable:", reason)
@@ -641,6 +665,8 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.current_sink = None
         self.pinned_sink = None
         self.pactl_event_timer = None
+        self.pactl_event_generation = 0
+        self._closing = False
         self.preset_locked = False
         self.paused = False
         self.main_visualizer_on = True
@@ -656,6 +682,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.playlists = self.load_playlists()
         self.mirror_windows = []
         self.aux_windows = {}
+        # Rolling FFT_SIZE mono buffer (deque: no per-chunk list copy -
+        # see forward_audio_to_aux_windows).
+        self.shared_spectrum_buffer = deque(maxlen=FFT_SIZE)
+        self.shared_magnitudes = None
         self.current_preset_name = None
         self.current_playlist_name = None
 
@@ -1272,6 +1302,13 @@ class MelangeWindow(Adw.ApplicationWindow):
         more.append("Preferences…", "win.preferences")
         menu.append_section(None, more)
 
+        # Close without the header bar: with Hide Controls on, the
+        # window's own close button is unreachable - the same reason
+        # the mini visualizers' context menus end with Close.
+        close = Gio.Menu()
+        close.append("Close", "window.close")
+        menu.append_section(None, close)
+
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.set_parent(self.content_box)
         popover.set_has_arrow(False)
@@ -1464,8 +1501,13 @@ class MelangeWindow(Adw.ApplicationWindow):
     def update_now_playing_visibility(self):
 
         self.now_playing_box.set_visible(
-            self.now_playing_enabled and self.now_playing_info is not None
+            self.now_playing_enabled
+            and self.main_visualizer_on
+            and (self.now_playing_info is not None or self.now_playing_persist_when_idle)
         )
+
+        if self.now_playing_info is None and self.now_playing_persist_when_idle:
+            self.show_now_playing_idle_placeholder()
 
     # One label/widget per optional field, each independently toggled
     # by its own Preferences switch and (title/artist/art) also hidden
@@ -1514,6 +1556,18 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         if self.now_playing_info is not None:
             self.load_now_playing_art(self.now_playing_info["art_url"])
+
+    def now_playing_always_show_placeholder_changed(self, enabled):
+
+        self.now_playing_always_show_placeholder = enabled
+
+        if self.now_playing_info is not None:
+            self.load_now_playing_art(self.now_playing_info["art_url"])
+
+    def now_playing_persist_when_idle_changed(self, enabled):
+
+        self.now_playing_persist_when_idle = enabled
+        self.update_now_playing_visibility()
 
     def now_playing_show_artwork_changed(self, enabled):
 
@@ -1570,6 +1624,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.apply_now_playing_text_style()
         self.apply_now_playing_width()
+        self.apply_now_playing_art_size()
 
         # The width/size change may have pushed the current title
         # across the "too long to fit" threshold either way, and a
@@ -1584,7 +1639,22 @@ class MelangeWindow(Adw.ApplicationWindow):
     def now_playing_text_factor_changed(self, value):
 
         self.now_playing_text_factor = value
-        self.recompute_now_playing_scale()
+
+        if self.now_playing_lock_to_window:
+            width = self.get_width() or self.NOW_PLAYING_REFERENCE_WIDTH
+            scale = max(
+                self.NOW_PLAYING_MIN_SCALE,
+                min(self.NOW_PLAYING_MAX_SCALE, width / self.NOW_PLAYING_REFERENCE_WIDTH)
+            )
+        else:
+            scale = self.now_playing_scale
+
+        self.now_playing_text_size = (
+            self.NOW_PLAYING_BASE_TEXT_SIZE * scale * value
+        )
+
+        self.apply_now_playing_text_style()
+        self.refresh_now_playing_title()
 
     def now_playing_width_factor_changed(self, value):
 
@@ -1635,6 +1705,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.now_playing_font_desc = font_desc_string
         self.apply_now_playing_text_style()
+        self.apply_now_playing_art_size()
         self.refresh_now_playing_title()
 
     # max-width-chars, not a literal pixel width - matches how this
@@ -2153,9 +2224,6 @@ class MelangeWindow(Adw.ApplicationWindow):
             label.set_attributes(attrs)
             label.add_css_class("now-playing-text")
 
-        self.apply_now_playing_art_size()
-        self.apply_now_playing_title_frame_width()
-
     NOW_PLAYING_POSITION_TICK_MS = 1000
 
     def restart_now_playing_position_timer(self):
@@ -2234,31 +2302,56 @@ class MelangeWindow(Adw.ApplicationWindow):
         "vlc", "totem", "mpv", "celluloid", "videos", "clapper", "showtime",
         "haruna", "smplayer", "kodi", "mplayer", "dragon",
     )
+    PLACEHOLDER_VIDEO_URLS = (
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
+        "youtube.com", "youtu.be", "vimeo.com", "twitch.tv",
+    )
+    PLACEHOLDER_STREAM_URLS = (
+        ".m3u", ".m3u8", ".pls", ".xspf", ".asx",
+    )
 
     def now_playing_placeholder_icon(self):
 
         default = "audio-x-generic-symbolic"
+        info = self.now_playing_info or {}
+        style = self.now_playing_placeholder_style
 
-        if self.now_playing_placeholder_style != "player":
+        if style == "player":
+            theme = Gtk.IconTheme.get_for_display(self.get_display())
+            entry = (info.get("desktop_entry") or "").removesuffix(".desktop")
+
+            for name in (f"{entry}-symbolic", entry, f"{entry.lower()}-symbolic", entry.lower()):
+                if entry and theme.has_icon(name):
+                    return name
+
+            text = f"{entry} {info.get('identity', '')}".lower()
+
+            if any(word in text for word in self.PLACEHOLDER_BROWSERS):
+                return "web-browser-symbolic"
+            if any(word in text for word in self.PLACEHOLDER_VIDEO_PLAYERS):
+                return "video-x-generic-symbolic"
+            if not info.get("length_us"):
+                return "network-wireless-symbolic"
+
             return default
 
-        info = self.now_playing_info or {}
-        theme = Gtk.IconTheme.get_for_display(self.get_display())
-        entry = (info.get("desktop_entry") or "").removesuffix(".desktop")
+        if style == "auto":
+            genre = (info.get("genre") or "").lower()
+            url = (info.get("url") or "").lower()
 
-        for name in (f"{entry}-symbolic", entry, f"{entry.lower()}-symbolic", entry.lower()):
-            if entry and theme.has_icon(name):
-                return name
+            if "podcast" in genre:
+                return "audio-input-microphone-symbolic"
 
-        text = f"{entry} {info.get('identity', '')}".lower()
+            if any(u in url for u in self.PLACEHOLDER_VIDEO_URLS):
+                return "video-x-generic-symbolic"
 
-        if any(word in text for word in self.PLACEHOLDER_BROWSERS):
-            return "web-browser-symbolic"
-        if any(word in text for word in self.PLACEHOLDER_VIDEO_PLAYERS):
-            return "video-x-generic-symbolic"
-        if not info.get("length_us"):
-            # No length: usually a live stream or internet radio.
-            return "network-wireless-symbolic"
+            if any(u in url for u in self.PLACEHOLDER_STREAM_URLS):
+                return "network-wireless-symbolic"
+
+            if not info.get("length_us"):
+                return "network-wireless-symbolic"
+
+            return default
 
         return default
 
@@ -2274,6 +2367,14 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.now_playing_art_placeholder.set_visible(True)
         self.now_playing_art_frame.set_visible(True)
 
+    def show_now_playing_idle_placeholder(self):
+
+        self.now_playing_title_label.set_label("Nothing playing")
+        self.now_playing_artist_label.set_label("Waiting for music…")
+        self.now_playing_album_label.set_visible(False)
+        self.now_playing_time_label.set_visible(False)
+        self.show_now_playing_art_placeholder()
+
     # Guards against a slow/late art fetch for a track that's since
     # been skipped past clobbering whatever's already showing - each
     # call gets a fresh token, and the async callback only applies its
@@ -2287,9 +2388,14 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.now_playing_art_frame.set_visible(False)
             return
 
-        if not art_url:
-            self.show_now_playing_art_placeholder()
-            return
+        override = getattr(self, "now_playing_art_override_path", None)
+        if override:
+            file_obj = Gio.File.new_for_path(override)
+        else:
+            if not art_url or self.now_playing_always_show_placeholder:
+                self.show_now_playing_art_placeholder()
+                return
+            file_obj = Gio.File.new_for_uri(art_url)
 
         def on_loaded(source, result):
 
@@ -2315,12 +2421,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.now_playing_art.set_paintable(texture)
             self.now_playing_art_frame.set_visible(True)
 
-        # Gio.File.load_contents_async transparently handles both
-        # file:// (the common case - most players cache art locally)
-        # and http(s):// (network share is already granted) through
-        # the same GVfs-backed API, so no separate download path is
-        # needed for either.
-        Gio.File.new_for_uri(art_url).load_contents_async(None, on_loaded)
+        file_obj.load_contents_async(None, on_loaded)
 
     # A real win.now-playing-enabled action (not just a Preferences
     # toggle) now, matching Transparency Mode/Immersive Mode - a
@@ -2411,13 +2512,21 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.headerbar.add_css_class("attention-flash")
 
-        GLib.timeout_add(
+        # Cancel any prior pending removal so repeated flashes don't
+        # stack timeouts, and store the id so on_close_request can cancel
+        # it rather than letting it fire on a destroyed window.
+        previous = getattr(self, "_attention_flash_source", None)
+        if previous is not None:
+            GLib.source_remove(previous)
+
+        self._attention_flash_source = GLib.timeout_add(
             self.ATTENTION_FLASH_DURATION_MS,
             self.stop_attention_flash
         )
 
     def stop_attention_flash(self):
 
+        self._attention_flash_source = None
         self.headerbar.remove_css_class("attention-flash")
 
         return False
@@ -2554,6 +2663,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     def on_close_request(self, window):
 
+        # Mark closing so any already-queued idle callbacks (from the
+        # audio and pactl worker threads) bail instead of touching
+        # attributes that destroy_and_dispose will later clear.
+        self._closing = True
+
         self.save_settings()
 
         # Mirror windows have no purpose without this one driving them
@@ -2571,6 +2685,51 @@ class MelangeWindow(Adw.ApplicationWindow):
         for aux_window in list(self.aux_windows.values()):
             aux_window.close()
 
+        # Cancel all pending timers so they don't fire on a closed window.
+        for timer_name in (
+            "hide_timer", "opacity_fade_timer",
+            "now_playing_scroll_timer", "now_playing_position_timer",
+            "now_playing_auto_hide_timer", "now_playing_periodic_timer",
+            "now_playing_fade_timer", "settings_save_timer", "pactl_event_timer",
+            "_attention_flash_source"
+        ):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                GLib.source_remove(timer)
+                setattr(self, timer_name, None)
+
+        # Disconnect the process-wide StyleManager handler so it can't
+        # call back into a destroyed window (and can't keep us alive).
+        style_handler = getattr(self, "_style_manager_handler", None)
+        if style_handler is not None:
+            Adw.StyleManager.get_default().disconnect(style_handler)
+            self._style_manager_handler = None
+
+        # Terminate the pactl subscribe child so its daemon thread exits.
+        pactl_process = getattr(self, "_pactl_process", None)
+        if pactl_process is not None:
+            try:
+                pactl_process.terminate()
+            except OSError:
+                pass
+
+        # Stop ticking label animations.
+        self.now_playing_artist_ticker.stop()
+        self.now_playing_album_ticker.stop()
+
+        # Stop preset cycling so its timer doesn't hold us alive.
+        self.presets.set_active(False)
+
+        # Stop the MPRIS watcher so D-Bus callbacks don't keep us alive.
+        if self.now_playing_watcher is not None:
+            self.now_playing_watcher.stop()
+
+        # Tear down the audio capture pipeline.
+        self.teardown_gst_pipeline()
+
+        # Stop cursor auto-hide.
+        self.cursor_hider.stop()
+
         # Returning False here (the usual "let the default handler
         # run" convention for this signal) was found - while building
         # the mirror-window close path above - to leave the window
@@ -2578,9 +2737,33 @@ class MelangeWindow(Adw.ApplicationWindow):
         # an idle callback (deferring past this signal's own emission)
         # and returning True is what actually works; see the identical
         # fix and its verification in mirror_window.py.
-        GLib.idle_add(self.destroy)
+        GLib.idle_add(
+            self.destroy_and_dispose,
+            priority=GLib.PRIORITY_DEFAULT
+        )
 
         return True
+
+    def destroy_and_dispose(self):
+        """Break Python/GObject reference cycles so the window is freed."""
+
+        self.destroy()
+
+        for controller in list(self.observe_controllers()):
+            self.remove_controller(controller)
+
+        for action_name in self.list_actions():
+            self.remove_action(action_name)
+
+        self.run_dispose()
+
+        # Keep the closing flag past the dict clear so any straggler
+        # idle callback still bails out instead of touching cleared attrs.
+        closing = self._closing
+        self.__dict__.clear()
+        self._closing = closing
+
+        return False
 
     def new_mirror_window_clicked(self, action, param):
 
@@ -2637,6 +2820,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             if kind not in self.aux_windows:
 
                 aux_window = AuxVisualizerWindow(self, kind)
+                self.apply_mini_viz_background_overrides(aux_window)
                 self.aux_windows[kind] = aux_window
                 aux_window.present()
 
@@ -2659,21 +2843,44 @@ class MelangeWindow(Adw.ApplicationWindow):
         if action is not None:
             action.set_state(GLib.Variant("b", False))
 
+    # Whether anything takes colors from the main visualizer: Now
+    # Playing following it, or a mini visualizer using Match / a "Main
+    # Visualizer" color. Checked by projectm_view before each color
+    # sample, so the GPU readback and the palette math (~1.5 ms) only
+    # run while something uses them - not merely while any mini
+    # visualizer is open.
+    def main_colors_wanted(self):
+
+        # getattr: the view exists (and could render) before the rest
+        # of __init__ has set these up.
+        sources = (
+            getattr(self, "now_playing_text_source", None),
+            getattr(self, "now_playing_bg_source", None),
+        )
+
+        if "main" in sources:
+            return True
+
+        return any(
+            aux.uses_main_colors()
+            for aux in getattr(self, "aux_windows", {}).values()
+        )
+
     def on_projectm_colors(self, pixels):
 
-        # Only worth working out while something uses it: a mini
-        # visualizer, or Now Playing matching the main visualizer.
-        matching = "main" in (self.now_playing_text_source, self.now_playing_bg_source)
+        if getattr(self, "_closing", False) or not self.main_colors_wanted():
+            return
 
-        if self.aux_windows or matching:
-            update_main_visualizer_palette(pixels)
+        update_main_visualizer_palette(pixels)
 
-        if matching:
+        if "main" in (self.now_playing_text_source, self.now_playing_bg_source):
             self.apply_now_playing_text_style()
 
     def forward_audio_to_aux_windows(self, data):
 
         if not self.aux_windows:
+            self.shared_spectrum_buffer.clear()
+            self.shared_magnitudes = None
             return False
 
         samples = array.array("h")
@@ -2682,8 +2889,39 @@ class MelangeWindow(Adw.ApplicationWindow):
         left = [s / 32768.0 for s in samples[0::2]]
         right = [s / 32768.0 for s in samples[1::2]]
 
+        # Mixed once here, reused by every spectral window (instead
+        # of each re-mixing its own L/R per chunk - see push_audio).
+        mono = [(l + r) / 2.0 for l, r in zip(left, right)]
+
+        # The shared mono buffer + 2048-point FFT are only worth
+        # maintaining while at least one open window can actually use
+        # them: a spectral kind with neutral gain (gain != 1.0 windows
+        # compute their own FFT from their own gained signal). Meter/
+        # scope-only setups used to pay the transform per chunk
+        # anyway - ~9% of a core of pure waste for a lone VU meter
+        # (see docs/mini-viz-cpu-efficiency.md).
+        shares_spectrum = any(
+            window.kind in SPECTRAL_AUX_KINDS and window.gain == 1.0
+            for window in self.aux_windows.values()
+        )
+
+        if shares_spectrum:
+
+            self.shared_spectrum_buffer.extend(mono)
+
+            if len(self.shared_spectrum_buffer) == FFT_SIZE:
+                self.shared_magnitudes = spectrum_magnitudes(self.shared_spectrum_buffer)
+            else:
+                self.shared_magnitudes = None
+
+        else:
+            # Keep the "warm and fresh, or empty" invariant: a window
+            # that starts sharing later refills from live audio only.
+            self.shared_spectrum_buffer.clear()
+            self.shared_magnitudes = None
+
         for aux_window in self.aux_windows.values():
-            aux_window.push_audio(left, right)
+            aux_window.push_audio(left, right, self.shared_magnitudes, mono)
 
         return False
 
@@ -2799,6 +3037,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.paused_badge.set_visible(self.paused and self.main_visualizer_on)
         self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.main_visualizer_on)
         self.set_nav_arrows_visible(self.toolbar_view.get_reveal_top_bars())
+        self.update_now_playing_visibility()
 
     def pause_changed(self, action, value):
 
@@ -2995,7 +3234,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return self.build_slider_row(
             "Framerate",
-            10.0, 61.0, 1.0, 61.0,
+            # 60 by default, not Uncapped: MilkDrop presets are made
+            # for ~60 fps, and uncapped renders every frame a 120-165 Hz
+            # monitor shows (2-2.75x the GPU work for no visible gain).
+            # Matches ProjectMView.frame_rate_cap's own default.
+            10.0, 61.0, 1.0, 60.0,
             format_framerate,
             framerate_changed,
             store_as="framerate_scale"
@@ -3193,7 +3436,6 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.build_now_playing_show_artist_control(),
             self.build_now_playing_show_album_control(),
             self.build_now_playing_show_artwork_control(),
-            self.build_now_playing_show_art_placeholder_control(),
             self.build_now_playing_show_time_control(),
             self.build_now_playing_show_background_control()
         ):
@@ -3390,7 +3632,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     def build_now_playing_placeholder_style_control(self):
 
-        styles = [("note", "Music Note"), ("player", "Player's Icon")]
+        styles = [("auto", "Auto (by Type)"), ("note", "Music Note"), ("player", "Player's Icon")]
         row = Adw.ComboRow(
             title="Placeholder Icon",
             subtitle="Shown when a track has no artwork",
@@ -3406,6 +3648,96 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.now_playing_placeholder_style_row = row
 
         return row
+
+    def build_now_playing_always_placeholder_control(self):
+
+        return self.build_toggle_row(
+            "Always Use Placeholder",
+            self.now_playing_always_show_placeholder,
+            self.now_playing_always_show_placeholder_changed,
+        )
+
+    def build_now_playing_persist_when_idle_control(self):
+
+        return self.build_toggle_row(
+            "Show When Nothing's Playing",
+            self.now_playing_persist_when_idle,
+            self.now_playing_persist_when_idle_changed,
+        )
+
+    def build_now_playing_art_override_control(self):
+
+        row = Adw.ActionRow(
+            title="Custom Artwork",
+            subtitle="None",
+        )
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        choose_btn = Gtk.Button(
+            icon_name="folder-open-symbolic",
+            tooltip_text="Choose image…"
+        )
+        choose_btn.add_css_class("flat")
+        choose_btn.connect("clicked", self.on_now_playing_art_override_clicked)
+        box.append(choose_btn)
+
+        clear_btn = Gtk.Button(
+            icon_name="edit-clear-symbolic",
+            tooltip_text="Clear"
+        )
+        clear_btn.add_css_class("flat")
+        clear_btn.connect("clicked", self.on_now_playing_art_override_clear)
+        box.append(clear_btn)
+
+        row.add_suffix(box)
+        self.now_playing_art_override_row = row
+        self.update_now_playing_art_override_ui()
+
+        return row
+
+    def update_now_playing_art_override_ui(self):
+
+        path = getattr(self, "now_playing_art_override_path", None)
+        row = getattr(self, "now_playing_art_override_row", None)
+        if row is not None:
+            row.set_subtitle(path if path else "None")
+
+    def on_now_playing_art_override_clicked(self, button):
+
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Choose Artwork")
+
+        image_filter = Gtk.FileFilter()
+        image_filter.set_name("Images")
+        image_filter.add_mime_type("image/*")
+
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(image_filter)
+        dialog.set_filters(filters)
+
+        dialog.open(self, None, self.on_now_playing_art_override_chosen)
+
+    def on_now_playing_art_override_chosen(self, dialog, result):
+
+        try:
+            gfile = dialog.open_finish(result)
+        except GLib.Error:
+            return
+
+        self.now_playing_art_override_path = gfile.get_path()
+        self.update_now_playing_art_override_ui()
+        self.schedule_settings_save()
+        if self.now_playing_show_artwork:
+            self.load_now_playing_art("")
+
+    def on_now_playing_art_override_clear(self, button):
+
+        self.now_playing_art_override_path = None
+        self.update_now_playing_art_override_ui()
+        self.schedule_settings_save()
+        if self.now_playing_show_artwork and self.now_playing_info is not None:
+            self.load_now_playing_art(self.now_playing_info["art_url"])
 
     NOW_PLAYING_COLOR_SOURCES = [
         ("custom", "Chosen Color"), ("theme", "System Theme"), ("main", "Main Visualizer"),
@@ -3481,9 +3813,16 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.now_playing_bg_source_row = bg_row
         self.now_playing_update_match_rows = update_rows
 
-        # System Theme follows light/dark as it changes.
-        Adw.StyleManager.get_default().connect(
-            "notify::dark", lambda *args: self.apply_now_playing_text_style()
+        # System Theme follows light/dark as it changes. The handler id is
+        # stored so on_close_request can disconnect it - the default
+        # StyleManager is a process-wide singleton that would otherwise
+        # keep this window alive (and call these methods on a destroyed
+        # window) after close.
+        self._style_manager_handler = Adw.StyleManager.get_default().connect(
+            "notify::dark", lambda *args: (
+                self.apply_now_playing_text_style(),
+                self._redraw_system_background_aux_windows()
+            )
         )
 
         return [text_row, bg_row]
@@ -3687,6 +4026,28 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return row
 
+    def build_expander_toggle(self, title, initial, on_change, store_as=None):
+        """An Adw.ExpanderRow whose enable switch reveals child rows -
+        the main-window equivalent of the mini-visualizers' progressive
+        disclosure. `on_change` receives the enable state."""
+        expander = Adw.ExpanderRow(title=title)
+        expander.set_show_enable_switch(True)
+        expander.bind_property(
+            "enable-expansion", expander, "expanded",
+            GObject.BindingFlags.BIDIRECTIONAL,
+        )
+        expander.set_enable_expansion(initial)
+
+        expander.connect(
+            "notify::enable-expansion",
+            lambda e, param: on_change(e.get_enable_expansion())
+        )
+
+        if store_as:
+            setattr(self, store_as, expander)
+
+        return expander
+
     def build_render_scale_control(self):
 
         def format_render_scale(value):
@@ -3705,17 +4066,91 @@ class MelangeWindow(Adw.ApplicationWindow):
             store_as="render_scale_scale"
         )
 
+    def build_brightness_control(self):
+
+        def format_brightness(value):
+            return "Full" if value >= 1.0 else f"{int(round(value * 100))}%"
+
+        # Tones the visualizer down when presets flash too brightly:
+        # a translucent black quad is blended over each frame on the
+        # GPU, so it dims toward black instead of the window
+        # background, and mirror windows get it for free (they paint
+        # this same GLArea).
+        return self.build_slider_row(
+            "Brightness",
+            0.25, 1.0, 0.05, 1.0,
+            format_brightness,
+            lambda value: self.projectm_view and self.projectm_view.set_brightness(value),
+            store_as="brightness_scale"
+        )
+
     # Beat-Driven Cycle uses projectM's own beat detection ("hard cuts"):
     # a preset change when the volume jumps by more than Beat Threshold,
     # at most once per Minimum Time Between Cuts.
-    def build_beat_cycle_control(self):
+    def on_color_sample_interval_changed(self, value):
 
-        return self.build_toggle_row(
-            "Beat-Driven Cycle",
-            False,
-            lambda enabled: self.projectm_view and self.projectm_view.set_beat_cuts(enabled=enabled),
-            store_as="beat_cycle_row"
-        )
+        self.color_sample_interval = value
+        if self.projectm_view is not None:
+            self.projectm_view.color_sample_interval = value
+        self.schedule_settings_save()
+
+    def apply_mini_viz_background_overrides(self, aux=None):
+        """Apply global background sync to one or all aux windows."""
+        if aux is None:
+            for a in list(self.aux_windows.values()):
+                self.apply_mini_viz_background_overrides(a)
+            return
+
+        if not hasattr(self, "universal_bg_dropdown"):
+            return
+
+        apply = getattr(self, "bg_apply_row", None) and self.bg_apply_row.get_active()
+
+        mode_index = self.universal_bg_dropdown.get_selected()
+        modes = {0: None, 1: "main", 2: "system"}
+        mode = modes.get(mode_index) if apply else None
+
+        if mode is not None:
+            if not getattr(aux, "_bg_sync_active", False):
+                aux._bg_sync_original = getattr(aux, "background_mode", "custom")
+                aux._bg_sync_active = True
+            aux.background_mode = mode
+            if mode == "main" and hasattr(self, "main_bg_plain_dropdown"):
+                aux.main_bg_plain = self.main_bg_plain_dropdown.get_selected() == 1
+        else:
+            if getattr(aux, "_bg_sync_active", False):
+                orig = getattr(aux, "_bg_sync_original", "custom")
+                aux.background_mode = orig
+                aux._bg_sync_active = False
+
+        if hasattr(aux, "background_changed"):
+            aux.background_changed()
+        if hasattr(aux, "drawing_area"):
+            aux.drawing_area.queue_draw()
+        if hasattr(aux, "reset_to_current_controls"):
+            aux.reset_to_current_controls()
+
+    def _update_main_bg_style_visibility(self):
+        """Show/hide Main Viz Style row based on whether Main Visualizer is selected."""
+        if hasattr(self, "main_bg_plain_row") and hasattr(self, "universal_bg_dropdown"):
+            is_main = self.universal_bg_dropdown.get_selected() == 1
+            self.main_bg_plain_row.set_visible(is_main)
+
+    def _redraw_system_background_aux_windows(self):
+        for aux in list(self.aux_windows.values()):
+            global_main = (
+                hasattr(self, "universal_bg_dropdown")
+                and self.universal_bg_dropdown.get_selected() == 1
+            )
+            global_system = (
+                hasattr(self, "universal_bg_dropdown")
+                and self.universal_bg_dropdown.get_selected() == 2
+            )
+            local_main = getattr(aux, "background_mode", None) == "main"
+            local_system = getattr(aux, "background_mode", None) == "system"
+            if global_main or global_system or local_main or local_system:
+                if hasattr(aux, "drawing_area"):
+                    aux.drawing_area.queue_draw()
 
     def build_beat_threshold_control(self):
 
@@ -3842,6 +4277,18 @@ class MelangeWindow(Adw.ApplicationWindow):
                     if value is not None:
                         setter(value)
 
+        # Color Sampling Rate (visualizers section, not the preferences page).
+        interval = saved.get("color_sample_interval")
+        if isinstance(interval, (int, float)) and not isinstance(interval, bool):
+            self.color_sample_interval = float(interval)
+            row = getattr(self, "color_sample_interval_row", None)
+            if row is not None:
+                row.get_adjustment().set_value(self.color_sample_interval)
+
+        # Propagate restored color sample interval to the visualizer.
+        if self.projectm_view is not None:
+            self.projectm_view.color_sample_interval = self.color_sample_interval
+
         actions = saved.get("actions", {})
         if isinstance(actions, dict):
             for name in self.REMEMBERED_ACTIONS:
@@ -3849,6 +4296,19 @@ class MelangeWindow(Adw.ApplicationWindow):
                 value = actions.get(name)
                 if action is not None and isinstance(value, bool) and action.get_state().get_boolean() != value:
                     action.change_state(GLib.Variant("b", value))
+
+        # Global mini visualizer background (sidebar, not preferences page)
+        if "sync_mini_bg" in saved and hasattr(self, "universal_bg_dropdown"):
+            self.universal_bg_dropdown.set_selected(saved["sync_mini_bg"])
+        if "sync_mini_bg_plain" in saved and hasattr(self, "main_bg_plain_dropdown"):
+            self.main_bg_plain_dropdown.set_selected(saved["sync_mini_bg_plain"])
+        if "sync_mini_bg_apply" in saved and hasattr(self, "bg_apply_row"):
+            self.bg_apply_row.set_active(bool(saved["sync_mini_bg_apply"]))
+        self._update_main_bg_style_visibility()
+
+        if "now_playing_art_override" in saved:
+            self.now_playing_art_override_path = saved["now_playing_art_override"]
+            self.update_now_playing_art_override_ui()
 
         theme = saved.get("theme")
         button = getattr(self, "theme_buttons", {}).get(theme) if isinstance(theme, int) else None
@@ -3907,6 +4367,11 @@ class MelangeWindow(Adw.ApplicationWindow):
             },
             "theme": int(Adw.StyleManager.get_default().get_color_scheme()),
             "maximized": self.is_maximized(),
+            "sync_mini_bg": self.universal_bg_dropdown.get_selected() if hasattr(self, "universal_bg_dropdown") else 0,
+            "sync_mini_bg_plain": self.main_bg_plain_dropdown.get_selected() if hasattr(self, "main_bg_plain_dropdown") else 0,
+            "sync_mini_bg_apply": self.bg_apply_row.get_active() if hasattr(self, "bg_apply_row") else False,
+            "color_sample_interval": self.color_sample_interval,
+            "now_playing_art_override": self.now_playing_art_override_path,
         }
 
         if not (self.is_maximized() or self.is_fullscreen()) and self.get_width() > 0:
@@ -4006,9 +4471,15 @@ class MelangeWindow(Adw.ApplicationWindow):
                 "volume."
             )
         )
-        beat_group.add(self.build_beat_cycle_control())
-        beat_group.add(self.build_beat_threshold_control())
-        beat_group.add(self.build_beat_min_time_control())
+        beat_expander = self.build_expander_toggle(
+            "Beat-Driven Cycle",
+            False,
+            lambda enabled: self.projectm_view and self.projectm_view.set_beat_cuts(enabled=enabled),
+            store_as="beat_cycle_row",
+        )
+        beat_expander.add_row(self.build_beat_threshold_control())
+        beat_expander.add_row(self.build_beat_min_time_control())
+        beat_group.add(beat_expander)
 
         # Turned on/off from the main menu (Ctrl+T); this is its tuning.
         transparency_group = Adw.PreferencesGroup(
@@ -4030,14 +4501,20 @@ class MelangeWindow(Adw.ApplicationWindow):
         )
         np_content_group.add(self.build_now_playing_source_control())
         np_content_group.add(self.build_now_playing_displayed_fields_control())
-        np_content_group.add(self.build_now_playing_scroll_long_titles_control())
+        np_content_group.add(self.build_now_playing_persist_when_idle_control())
+        np_content_group.add(self.build_now_playing_art_override_control())
+        np_content_group.add(self.build_now_playing_placeholder_style_control())
+        np_content_group.add(self.build_now_playing_always_placeholder_control())
+
+        np_placement_group = Adw.PreferencesGroup(title="Placement")
+        np_placement_group.add(self.build_now_playing_placement_control())
+        np_placement_group.add(self.build_now_playing_lock_to_window_control())
 
         np_layout_group = Adw.PreferencesGroup(title="Layout")
-        np_layout_group.add(self.build_now_playing_placement_control())
-        np_layout_group.add(self.build_now_playing_lock_to_window_control())
         np_layout_group.add(self.build_now_playing_scale_control())
         np_layout_group.add(self.build_now_playing_text_size_control())
         np_layout_group.add(self.build_now_playing_max_width_control())
+        np_layout_group.add(self.build_now_playing_scroll_long_titles_control())
 
         np_style_group = Adw.PreferencesGroup(title="Style")
         # Order: font; text colour (where it comes from, then your own);
@@ -4053,7 +4530,6 @@ class MelangeWindow(Adw.ApplicationWindow):
         for row in (
             font_row, text_source_row, text_color_row, *outline_rows,
             bg_source_row, *background_rows,
-            self.build_now_playing_placeholder_style_control(),
         ):
             np_style_group.add(row)
 
@@ -4097,13 +4573,14 @@ class MelangeWindow(Adw.ApplicationWindow):
             icon_name="audio-x-generic-symbolic"
         )
 
-        for group in (np_content_group, np_layout_group, np_style_group, np_visibility_group):
+        for group in (np_content_group, np_placement_group, np_layout_group, np_style_group, np_visibility_group):
             now_playing_page.add(group)
 
         rendering_group = Adw.PreferencesGroup(title="Rendering")
         rendering_group.add(self.build_mesh_size_control())
         rendering_group.add(self.build_framerate_control())
         rendering_group.add(self.build_render_scale_control())
+        rendering_group.add(self.build_brightness_control())
 
         # What drives and draws the visuals - Audio and Rendering used to
         # be two separate, very short pages.
@@ -4157,6 +4634,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         def switch_field(widget):
             return (widget.get_active, widget.set_active)
 
+        def expander_field(widget):
+            return (widget.get_enable_expansion, widget.set_enable_expansion)
+
         return [
             ("sensitivity", *scale_field(self.sensitivity_scale)),
             ("cycle_interval", *scale_field(self.cycle_interval_scale)),
@@ -4165,11 +4645,12 @@ class MelangeWindow(Adw.ApplicationWindow):
             ("mesh_size", *scale_field(self.mesh_size_scale)),
             ("framerate", *scale_field(self.framerate_scale)),
             ("render_scale", *scale_field(self.render_scale_scale)),
+            ("brightness", *scale_field(self.brightness_scale)),
             # Beat settings use new keys: the old Butterchurn beat
             # detector's values (a 1.1-3.0 multiplier, a cooldown) don't
             # mean the same thing for projectM's beat cuts. Keys from
             # older profiles (anti_aliasing, beat_mode, ...) are ignored.
-            ("beat_cycle", *switch_field(self.beat_cycle_row)),
+            ("beat_cycle", *expander_field(self.beat_cycle_row)),
             ("beat_threshold", *scale_field(self.beat_threshold_scale)),
             ("beat_min_time", *scale_field(self.beat_min_time_scale)),
         ]
@@ -4587,6 +5068,68 @@ class MelangeWindow(Adw.ApplicationWindow):
 
             page.add(group)
 
+        color_group = Adw.PreferencesGroup(title="Background")
+
+        bg_row = Adw.ActionRow(title="Background")
+        self.universal_bg_dropdown = Gtk.DropDown.new_from_strings(
+            ["Default", "Main Visualizer", "System Theme"]
+        )
+        self.universal_bg_dropdown.set_selected(0)
+        self.universal_bg_dropdown.set_valign(Gtk.Align.CENTER)
+        bg_row.add_suffix(self.universal_bg_dropdown)
+        color_group.add(bg_row)
+
+        self.universal_bg_dropdown.connect(
+            "notify::selected",
+            lambda d, p: (self._update_main_bg_style_visibility(), self.apply_mini_viz_background_overrides(), self.schedule_settings_save())
+        )
+
+        self.bg_apply_row = self.build_toggle_row(
+            "Apply to Backgrounds",
+            False,
+            lambda enabled: (self.apply_mini_viz_background_overrides(), self.schedule_settings_save()),
+            store_as="bg_apply_row"
+        )
+        color_group.add(self.bg_apply_row)
+
+        plain_row = Adw.ActionRow(title="Main Viz Style")
+        self.main_bg_plain_dropdown = Gtk.DropDown.new_from_strings(
+            ["Tinted", "Black & White"]
+        )
+        self.main_bg_plain_dropdown.set_selected(0)
+        self.main_bg_plain_dropdown.set_valign(Gtk.Align.CENTER)
+        plain_row.add_suffix(self.main_bg_plain_dropdown)
+        color_group.add(plain_row)
+        self.main_bg_plain_row = plain_row
+
+        self.main_bg_plain_dropdown.connect(
+            "notify::selected",
+            lambda d, p: (self.apply_mini_viz_background_overrides(), self.schedule_settings_save())
+        )
+
+        self.main_bg_plain_row.set_visible(False)
+
+        sample_rate_row = Adw.SpinRow(
+            title="Color Sampling Rate",
+            subtitle="How often the main visualizer color is read for synced mini visualizers",
+            adjustment=Gtk.Adjustment(
+                value=self.color_sample_interval,
+                lower=0.05,
+                upper=1.0,
+                step_increment=0.05,
+            ),
+            climb_rate=0.05,
+            digits=2,
+        )
+        sample_rate_row.get_adjustment().connect(
+            "value-changed",
+            lambda adj: self.on_color_sample_interval_changed(adj.get_value())
+        )
+        color_group.add(sample_rate_row)
+        self.color_sample_interval_row = sample_rate_row
+
+        page.add(color_group)
+
         reset_group = Adw.PreferencesGroup()
         reset_button = Gtk.Button(label="Reset All Mini Visualizers…", halign=Gtk.Align.CENTER)
         reset_button.add_css_class("pill")
@@ -4887,11 +5430,11 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         def create_children(node):
 
-            if not node.children:
+            if not node.level:
                 return None
 
             store = Gio.ListStore(item_type=PresetTreeNode)
-            store.splice(0, 0, node.children)
+            store.splice(0, 0, self.preset_tree_children(node.level))
 
             return store
 
@@ -4974,24 +5517,13 @@ class MelangeWindow(Adw.ApplicationWindow):
 
             level.setdefault(None, []).append(name)
 
-        def to_nodes(level):
+        return self.preset_tree_children(root)
 
-            # Your Presets first, then the collection's categories.
-            folders = sorted(
-                (key for key in level if key is not None),
-                key=lambda folder: (folder != USER_PRESETS_FOLDER, folder)
-            )
-            nodes = []
-
-            for folder in folders:
-                children = to_nodes(level[folder])
-                count = count_presets(level[folder])
-                nodes.append(PresetTreeNode(f"{folder} ({count})", children=children))
-
-            for name in sorted(level.get(None, []), key=str.casefold):
-                nodes.append(PresetTreeNode(name, preset_name=name))
-
-            return nodes
+    # The nodes directly inside one level of build_preset_tree_nodes'
+    # nested dict: its folders (Your Presets first), then its presets.
+    # Called for the top level up front and for each folder only when
+    # it's expanded.
+    def preset_tree_children(self, level):
 
         def count_presets(level):
 
@@ -4999,7 +5531,20 @@ class MelangeWindow(Adw.ApplicationWindow):
                 count_presets(sub) for key, sub in level.items() if key is not None
             )
 
-        return to_nodes(root)
+        folders = sorted(
+            (key for key in level if key is not None),
+            key=lambda folder: (folder != USER_PRESETS_FOLDER, folder)
+        )
+        nodes = []
+
+        for folder in folders:
+            count = count_presets(level[folder])
+            nodes.append(PresetTreeNode(f"{folder} ({count})", level=level[folder]))
+
+        for name in sorted(level.get(None, []), key=str.casefold):
+            nodes.append(PresetTreeNode(name, preset_name=name))
+
+        return nodes
 
     def refresh_preset_tree(self):
 
@@ -6352,6 +6897,9 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     def flush_pending_audio(self):
 
+        if getattr(self, "_closing", False):
+            return False
+
         with self.pending_audio_lock:
             data = bytes(self.pending_audio)
             self.pending_audio.clear()
@@ -6373,19 +6921,6 @@ class MelangeWindow(Adw.ApplicationWindow):
         return subprocess.check_output(
             ["pactl", "get-default-sink"]
         ).decode().strip()
-
-    def list_sinks(self):
-
-        raw = subprocess.check_output(
-            ["pactl", "-f", "json", "list", "sinks"]
-        )
-
-        sinks = json.loads(raw)
-
-        return [
-            (sink["name"], sink["description"])
-            for sink in sinks
-        ]
 
     # Longest label the Audio Source submenu will show. GtkPopoverMenu
     # sizes every page to its widest item, so one long sink name made
@@ -6448,11 +6983,16 @@ class MelangeWindow(Adw.ApplicationWindow):
 
     # Audio Source (Settings > Audio): output devices (their monitors),
     # Microphone and None, in a combo row driving win.audio-source.
-    # Rebuilt when devices appear/disappear (on_pactl_event).
-    def rebuild_audio_source_menu(self):
+    # Rebuilt when devices appear/disappear (on_pactl_event), from
+    # sink labels already fetched off the main thread; with none given
+    # (building the row) they're fetched here.
+    def rebuild_audio_source_menu(self, sink_labels=None):
+
+        if sink_labels is None:
+            sink_labels = self.list_sink_labels()
 
         self.audio_source_choices = (
-            list(self.list_sink_labels())
+            list(sink_labels)
             + [("mic", "Microphone"), ("none", "None")]
         )
 
@@ -6515,25 +7055,39 @@ class MelangeWindow(Adw.ApplicationWindow):
             stdout=subprocess.PIPE,
             text=True
         )
+        # Keep the handle so on_close_request can terminate it; otherwise
+        # this daemon thread (and the pactl child) would outlive the window.
+        self._pactl_process = process
 
-        for line in process.stdout:
+        try:
+            for line in process.stdout:
 
-            # "on server" covers default sink/source changes; "on sink"
-            # covers devices actually appearing/disappearing (e.g.
-            # headphones being switched off), but disconnecting a
-            # device fires a whole burst of these (card/sink/module
-            # events) within milliseconds of each other. on_pactl_event
-            # does several blocking `pactl`/subprocess calls, so running
-            # it once per event in that burst was stalling the main
-            # thread repeatedly right when a switch happens - hence
-            # debouncing to a single run per burst.
-            if "on server" in line or "on sink" in line:
+                # "on server" covers default sink/source changes; "on sink"
+                # covers devices actually appearing/disappearing (e.g.
+                # headphones being switched off), but disconnecting a
+                # device fires a whole burst of these (card/sink/module
+                # events) within milliseconds of each other. on_pactl_event
+                # does several blocking `pactl`/subprocess calls, so running
+                # it once per event in that burst was stalling the main
+                # thread repeatedly right when a switch happens - hence
+                # debouncing to a single run per burst.
+                # Exactly "on sink #N", not "on sink-input #N": a
+                # sink-input is any app's playback stream, so matching
+                # those (as a plain "on sink" substring did) ran this on
+                # every volume change, track change and stream start/
+                # stop anywhere on the system.
+                if " on server" in line or " on sink #" in line:
 
-                GLib.idle_add(
-                    self.schedule_pactl_event
-                )
+                    GLib.idle_add(
+                        self.schedule_pactl_event
+                    )
+        finally:
+            self._pactl_process = None
 
     def schedule_pactl_event(self):
+
+        if getattr(self, "_closing", False):
+            return False
 
         if self.pactl_event_timer:
 
@@ -6548,22 +7102,48 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return False
 
+    # The `pactl` query blocks for tens of milliseconds, so it runs on
+    # a worker thread; only applying the result (rebuilding the combo
+    # row, the pinned-sink check) happens on the main thread. One
+    # query serves both - list_sink_labels has every sink's name. A
+    # generation number drops results overtaken by a newer event.
     def run_pactl_event(self):
 
         self.pactl_event_timer = None
+        self.pactl_event_generation += 1
 
-        self.on_pactl_event()
+        threading.Thread(
+            target=self.query_sinks_for_event,
+            args=(self.pactl_event_generation,),
+            daemon=True
+        ).start()
 
         return False
 
-    def on_pactl_event(self):
+    def query_sinks_for_event(self, generation):
 
-        self.rebuild_audio_source_menu()
+        try:
+            sink_labels = self.list_sink_labels()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+            print("Couldn't list audio devices:", error)
+            return
+
+        GLib.idle_add(
+            self.on_pactl_event, sink_labels, generation,
+            priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def on_pactl_event(self, sink_labels, generation):
+
+        if getattr(self, "_closing", False) or generation != self.pactl_event_generation:
+            return False
+
+        self.rebuild_audio_source_menu(sink_labels)
 
         if self.pinned_sink is None:
             return False
 
-        known_sinks = {name for name, _ in self.list_sinks()}
+        known_sinks = {name for name, _ in sink_labels}
 
         if self.pinned_sink not in known_sinks:
 

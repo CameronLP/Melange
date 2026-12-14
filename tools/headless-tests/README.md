@@ -38,6 +38,11 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 
 | Script | Checks |
 | --- | --- |
+| `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
+| `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
+| `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread, lazy preset tree |
+| `drawfuzz.py` | Every kind's drawing at extreme settings and sizes |
+| `leaks.py` | RSS growth and survivors across open/close/render rounds |
 | `auxfuzz.py` | Every control of every mini visualizer kind, at extreme values and sizes |
 | `persist.py` | Mini visualizer settings and size are saved and restored |
 | `colors.py` | The Colors group: rows per kind and style, old-setting conversions |
@@ -49,6 +54,10 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `osc.py`, `peak.py`, `vstest.py`, `square.py`, `fit.py` | Oscilloscope, Peak, Vector Scope, square scopes, 3D framing |
 | `outline.py`, `npbg.py`, `ph2.py` | Now Playing outline, background, placeholder icon |
 | `rc.py`, `off.py`, `turnon.py`, `qw.py`, `sidebar.py` | Main window: right-click menu, Main Visualizer off/Turn On, quick wins, sidebar shortcuts |
+
+Stale (they use the removed settings sidebar or old defaults):
+`auxfuzz.py`, `colors.py` (both hang), `toggle.py`, and `bg.py`'s
+background-choices and default checks.
 
 Known test-only failures: `persist.py` reports 3 `view_hint_shown`
 mismatches (the one-time 3D hint correctly re-shows), and `bg.py` and
