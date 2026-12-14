@@ -22,7 +22,7 @@ def run(win):
     def counting_render(*a): st["renders"] += 1; return orig_r(*a)
     v.disconnect_by_func(orig_r) if False else None
     orig_push = aw.push_audio
-    def counting_push(l, r): st["aux"] += 1; orig_push(l, r)
+    def counting_push(*args): st["aux"] += 1; orig_push(*args)
     aw.push_audio = counting_push
     orig_q = v.queue_render
     def q(): st["renders"] += 1; orig_q()
