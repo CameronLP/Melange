@@ -1675,14 +1675,17 @@
       untextured Waterfall and Mirror Reflection pixel-identical).
       Not done: silence gate (behavior change, needs a decision),
       compact zip index (~3-4 MB, not worth replacing stdlib code).
-- [ ] colors.py and bg.py are stale too: colors.py drives
+- [x] colors.py and bg.py are stale too: colors.py drives
       `settings_split` (hangs like auxfuzz.py), bg.py expects 3
       background choices and the old default (there are 6 now,
       default System Theme). Found during the app-efficiency pass.
-- [ ] `pactl subscribe` outlives Melange when Melange is killed (the
+      Rewritten for the dialog 2026-12-14 (19/19 each).
+- [x] `pactl subscribe` outlives Melange when Melange is killed (the
       sandbox stays up holding it); headless test runs left several
-      behind. A PR_SET_PDEATHSIG for the child would fix it.
-- [ ] auxfuzz.py (and toggle.py's settings-button checks) are stale
+      behind. Fixed 2026-12-14: the child is spawned with
+      PR_SET_PDEATHSIG(SIGTERM); efficiency.py checks it dies after a
+      SIGKILL (and fails without the fix).
+- [x] auxfuzz.py (and toggle.py's settings-button checks) are stale
       against the current settings UI - they drive the old settings
       *sidebar* API (`settings_split`, `settings_button.set_active`,
       both removed by the settings-dialog migration in 723c0c4) and
@@ -1693,6 +1696,25 @@
       perf work; drawfuzz.py covers the draw paths until this is
       rewritten for the dialog UI (settings_button is now a plain
       Gtk.Button whose click opens an Adw.Dialog).
+      Rewritten for the dialog 2026-12-14: auxfuzz.py drives every
+      dialog control (202, 0 errors); toggle.py and sw.py replaced by
+      settings_dialog.py (14/14).
+- [x] Settings dialog attached/floating switch on resize: it closed and
+      reopened in one go, and a floating dialog was still mid-close
+      when the new page replaced settings_rows - segfault. It also
+      decided from get_width(), which still holds the old size when
+      notify::default-width fires, so it lagged a resize behind.
+      Fixed 2026-12-14: reopen on idle after `closed`, decide from the
+      default size (settings_dialog.py fails on the old code).
+- [ ] Crash inside libadwaita (adw_breakpoint_transition under
+      adw_dialog_host_size_allocate): close a mini visualizer's
+      settings dialog, reopen and close it again within milliseconds
+      (first close animation still running), then shrink the window
+      to 120x80. Reproduces with Melange's own breakpoints removed, and
+      on 8c7ad34 (pre-existing). Repro: tools/headless-tests/
+      dialog_close_race.py (~2 of 3 runs). Needs a symbolized
+      libadwaita (org.gnome.Platform.Debug) to see what it touches;
+      maybe report upstream. auxfuzz.py paces its close/reopen to avoid it.
 - [x] Peak Hold Color - requested ("customize peak hold color too").
       New shared setting (peak_hold_color_custom/peak_hold_color,
       alongside the existing shared peak_hold_seconds/

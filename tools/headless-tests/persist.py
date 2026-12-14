@@ -20,7 +20,8 @@ def run(win):
     if win.projectm_view is None or not win.projectm_view.size_known: return True
     # 1. change controls through the UI on one window, close, reopen
     aw = A.AuxVisualizerWindow(win, "spectrum"); aw.present(); pump(20)
-    side = aw.settings_split.get_sidebar()
+    aw.open_settings_dialog(); pump(20)
+    side = aw.settings_dialog.get_child().get_content()
     sw = next(w for w in widgets(side) if isinstance(w, Gtk.Switch)); sw.set_active(not sw.get_active()); want_switch = sw.get_active()
     sc = next(w for w in widgets(side) if isinstance(w, Gtk.Scale)); a = sc.get_adjustment(); a.set_value(a.get_upper()); want_scale = a.get_value()
     cb = next(w for w in widgets(side) if isinstance(w, Gtk.ColorDialogButton)); c = Gdk.RGBA(); c.parse("#ff00aa"); cb.set_rgba(c)
@@ -33,7 +34,8 @@ def run(win):
     aw2 = A.AuxVisualizerWindow(win, "spectrum"); aw2.present(); pump(20)
     check("settings restored on reopen", snapshot(aw2) == before)
     check("size restored", aw2.get_default_size() == (140, 333), str(aw2.get_default_size()))
-    side2 = aw2.settings_split.get_sidebar()
+    aw2.open_settings_dialog(); pump(20)
+    side2 = aw2.settings_dialog.get_child().get_content()
     sw2 = next(w for w in widgets(side2) if isinstance(w, Gtk.Switch)); sc2 = next(w for w in widgets(side2) if isinstance(w, Gtk.Scale))
     cb2 = next(w for w in widgets(side2) if isinstance(w, Gtk.ColorDialogButton)); dd2 = next(w for w in widgets(side2) if isinstance(w, Gtk.DropDown))
     check("controls show restored values", sw2.get_active() == want_switch and abs(sc2.get_value() - want_scale) < 1e-6 and cb2.get_rgba().to_string() == "rgb(255,0,170)" and dd2.get_selected() == 1,
@@ -60,7 +62,7 @@ def run(win):
         # 3. corrupted / wrong-typed file -> defaults, no crash
         open(f"{OUT}/config/melange/mini_visualizers.json", "w").write('{"vu": {"color": 5, "vu_segments": "lots", "window_size": "big", "vu_style": 3}, "dvd": {"icon_name": "nonexistent"}}')
         w = A.AuxVisualizerWindow(win, "vu"); w.present(); pump(10)
-        check("wrong types ignored", w.vu_segments == 15 and w.vu_style == "bars" and w.get_default_size() == (360, 220), f"{w.vu_segments} {w.vu_style} {w.get_default_size()}")
+        check("wrong types ignored", w.vu_segments == 15 and w.vu_style == "led" and w.get_default_size() == (360, 220), f"{w.vu_segments} {w.vu_style} {w.get_default_size()}")
         w.close(); pump(5)
         w = A.AuxVisualizerWindow(win, "dvd"); w.present(); pump(10)
         check("unknown DVD icon ignored", w.icon_name == A.DVD_ICON_CHOICES[0][0]); w.close(); pump(5)

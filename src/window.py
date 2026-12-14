@@ -23,7 +23,9 @@ import subprocess
 import threading
 import time
 import array
+import ctypes
 import math
+import signal
 from collections import deque
 from pathlib import Path
 
@@ -40,6 +42,22 @@ from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
 from melange.preset_manager import PresetManager
 from melange.cursor_hider import FullscreenCursorHider
+
+# prctl(PR_SET_PDEATHSIG, SIGTERM) for the `pactl subscribe` child, so the
+# kernel ends it when Melange dies by any route (crash, SIGKILL, os._exit),
+# not only through on_close_request. Without it an orphaned pactl kept the
+# whole Flatpak sandbox alive. Resolved here, before any fork, so the
+# preexec hook does nothing but one libc call in the child.
+PR_SET_PDEATHSIG = 1
+try:
+    _libc_prctl = ctypes.CDLL(None, use_errno=True).prctl
+except (OSError, AttributeError):
+    _libc_prctl = None
+
+
+def _die_with_parent():
+    if _libc_prctl is not None:
+        _libc_prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 # key -> (halign, valign) - "top-*"/"bottom-*" pick valign, the second
 # word picks halign, same convention as the label text.
@@ -7053,7 +7071,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         process = subprocess.Popen(
             ["pactl", "subscribe"],
             stdout=subprocess.PIPE,
-            text=True
+            text=True,
+            # PDEATHSIG fires when the forking *thread* exits; that is this
+            # reader thread, which lives exactly as long as the pipe does.
+            preexec_fn=_die_with_parent,
         )
         # Keep the handle so on_close_request can terminate it; otherwise
         # this daemon thread (and the pactl child) would outlive the window.
