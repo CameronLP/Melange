@@ -1706,6 +1706,15 @@
       notify::default-width fires, so it lagged a resize behind.
       Fixed 2026-12-14: reopen on idle after `closed`, decide from the
       default size (settings_dialog.py fails on the old code).
+- [x] Mirror windows froze while the main window was minimized or
+      covered: GNOME stops a hidden window's frame clock, GTK then never
+      re-renders its GLArea, and mirrors show it via WidgetPaintable.
+      Fixed 2026-12-14: when the main view's clock stalls (no tick for
+      100 ms), mirrors show frames it renders on their clock into
+      textures (ProjectMView.render_detached), at the main view's size;
+      back to the live view when it's visible. mirror_hidden.py.
+      (Hiding the main window with no mirror open already stops all
+      rendering: 60 -> 0 fps, nothing to do there.)
 - [ ] Crash inside libadwaita (adw_breakpoint_transition under
       adw_dialog_host_size_allocate): close a mini visualizer's
       settings dialog, reopen and close it again within milliseconds
