@@ -1715,6 +1715,26 @@
       back to the live view when it's visible. mirror_hidden.py.
       (Hiding the main window with no mirror open already stops all
       rendering: 60 -> 0 fps, nothing to do there.)
+- [x] "AttributeError: 'MirrorWindow' (or 'AuxVisualizerWindow')
+      object has no attribute 'mouse_over_toolbar'" in hide_toolbar,
+      a few seconds after closing a mirror or mini visualizer. Closing
+      clears the window's __dict__ (destroy_and_dispose), and a
+      hide_timer could outlive it: toolbar_leave replaced a running
+      timer without removing it, so on_close_request only cancelled
+      the newest, and destroy() unmapping the window sent the header
+      bar a "leave" that armed a new one after the cancel.
+      Fixed 2026-12-14: toolbar_leave removes the old timer first, and
+      destroy_and_dispose cancels every still-pending *_timer just
+      before the clear. close_timers.py (9/9; old build 2/9).
+- [ ] System froze with Melange open and the screen locked
+      (2026-12-14, mirror + mini visualizer open): fans up, GNOME Shell
+      stopped answering D-Bus from ~10 min in (dconf, portal and
+      lock-screen calls all timed out), needed a reboot. No OOM kill or
+      memory pressure in the journal, and Melange was still running.
+      Not yet tied to Melange. The new mirror detached rendering is the
+      first suspect (a lock hides every window), but its buffers are
+      capped at 4 and the audio backlog is bounded. Next: reproduce
+      while logging CPU/RSS/GPU memory of Melange and gnome-shell.
 - [ ] Crash inside libadwaita (adw_breakpoint_transition under
       adw_dialog_host_size_allocate): close a mini visualizer's
       settings dialog, reopen and close it again within milliseconds
