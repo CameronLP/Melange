@@ -40,25 +40,21 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | --- | --- |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
-| `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread, lazy preset tree |
+| `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |
 | `drawfuzz.py` | Every kind's drawing at extreme settings and sizes |
 | `leaks.py` | RSS growth and survivors across open/close/render rounds |
-| `auxfuzz.py` | Every control of every mini visualizer kind, at extreme values and sizes |
+| `auxfuzz.py` | Every control in every mini visualizer kind's settings dialog, at extreme values and sizes |
 | `persist.py` | Mini visualizer settings and size are saved and restored |
-| `colors.py` | The Colors group: rows per kind and style, old-setting conversions |
-| `bg.py` | Background: Color, Main Visualizer, Transparent |
+| `colors.py` | The Colors group: which rows each Color Style / Gradient / Palette shows, old-setting conversions |
+| `bg.py` | Background: all six choices, what each paints, old-mode conversions |
 | `rev2.py` | Reverse works for every kind and gradient |
 | `pan.py` | 3D pan and Center View; Main Visualizer Off page layout |
-| `sw.py` | Narrow mini visualizers open settings in their own window |
-| `toggle.py` | Settings sidebar toggle in the mini visualizer title bar |
+| `settings_dialog.py` | Settings dialog: button/Escape/menu open and close, attached vs floating by window size, switching on resize |
+| `dialog_close_race.py` | Known libadwaita crash repro (not PASS/FAIL; see TODO.md) |
 | `osc.py`, `peak.py`, `vstest.py`, `square.py`, `fit.py` | Oscilloscope, Peak, Vector Scope, square scopes, 3D framing |
 | `outline.py`, `npbg.py`, `ph2.py` | Now Playing outline, background, placeholder icon |
 | `rc.py`, `off.py`, `turnon.py`, `qw.py`, `sidebar.py` | Main window: right-click menu, Main Visualizer off/Turn On, quick wins, sidebar shortcuts |
 
-Stale (they use the removed settings sidebar or old defaults):
-`auxfuzz.py`, `colors.py` (both hang), `toggle.py`, and `bg.py`'s
-background-choices and default checks.
-
 Known test-only failures: `persist.py` reports 3 `view_hint_shown`
-mismatches (the one-time 3D hint correctly re-shows), and `bg.py` and
-`qw.py` each have one check with a stale expectation.
+mismatches (the one-time 3D hint correctly re-shows), and `qw.py` has
+one check with a stale expectation.

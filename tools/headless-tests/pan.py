@@ -58,9 +58,9 @@ def run(win):
         t.on_context_menu_pressed(None, 1, 20, 20)
         m = t.context_menu.get_menu_model(); labels = [m.get_item_attribute_value(i, "label").get_string() for i in range(m.get_n_items())]
         check("right-click menu has Center View", "Center View" in labels, str(labels)); t.context_menu.popdown()
-        btn = next((w for w in t.iter_widgets(t.settings_split.get_sidebar()) if isinstance(w, Gtk.Button) and w.get_label() == "Center View"), None)
-        t.set_view_pan(0.4, 0); btn.emit("clicked")
-        check("settings Center View button works", btn is not None and t.view_pan() == (0.0, 0.0))
+        # (the settings dialog has no Center View button; it's in the menu)
+        t.set_view_pan(0.4, 0); t.activate_action("win.center-view", None)
+        check("menu's Center View action works", t.view_pan() == (0.0, 0.0))
         p = A.AuxVisualizerWindow(win, "pipes"); p.set_view_pan(0.25, 0); p.save_settings(); p.close()
         p2 = A.AuxVisualizerWindow(win, "pipes")
         check("pan is remembered", abs(p2.pipes_pan_x - 0.25) < 1e-9)
