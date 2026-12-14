@@ -751,10 +751,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         content_overlay = Gtk.Overlay()
         content_overlay.set_child(self.drawing_area)
 
-        # Sidebar toggle at the right end of the title bar, like the
-        # main window's (the settings sidebar opens on the right). The
-        # sidebar itself is built at the end of __init__: its controls
-        # read kind-specific state assigned further down. Bound both
+        # Settings button at the right end of the title bar: opens the
+        # settings dialog (open_settings_dialog), a bottom sheet on this
+        # window or, while it's small, a floating dialog. Its click
+        # handler is connected at the end of __init__.
         self.settings_button = Gtk.Button(
             icon_name="applications-system-symbolic",
             tooltip_text="Settings"
@@ -1502,22 +1502,30 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def on_size_check_dialog(self, *args):
 
-        if self.settings_dialog is None:
+        # Resizing fires this many times per drag; one switch at a time.
+        if self.settings_dialog is None or getattr(self, "_settings_dialog_reopen", False):
             return
 
-        large_enough = self.get_width() >= 360 and self.get_height() >= 240
+        large_enough = not self.settings_dialog_should_float()
         floating = getattr(self, "_settings_dialog_floating", False)
 
-        if floating and large_enough:
-            # Window grew large enough - attach dialog to the mini viz.
+        # Grown large enough: attach the dialog to the mini viz; shrunk
+        # too small: pop it out to float freely. open_settings_dialog
+        # picks the mode from the size. Reopen only once the old dialog
+        # has finished closing (on_settings_dialog_closed): rebuilding
+        # straight after close() replaced settings_rows - the last
+        # Python refs to the old page's rows - while a floating dialog
+        # was still mid-close, and segfaulted (settings_dialog.py).
+        if floating == large_enough:
+            self._settings_dialog_reopen = True
             self.settings_dialog.close()
-            self._settings_dialog_floating = False
+
+    def reopen_settings_dialog(self):
+
+        if self.settings_dialog is None and self.get_mapped():
             self.open_settings_dialog()
-        elif not floating and not large_enough:
-            # Window shrunk too small - pop out dialog to float freely.
-            self.settings_dialog.close()
-            self._settings_dialog_floating = True
-            self.open_settings_dialog()
+
+        return False
 
     def on_settings_button_clicked(self, button):
 

@@ -780,7 +780,7 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         self.settings_dialog = dialog
         # If the mini visualizer itself is tiny, present without a
         # parent so the dialog floats freely on the desktop (pop-out).
-        if self.get_width() < 360 or self.get_height() < 240:
+        if self.settings_dialog_should_float():
             self._settings_dialog_floating = True
             dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
             dialog.present()
@@ -788,6 +788,22 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
             self._settings_dialog_floating = False
             dialog.set_presentation_mode(Adw.DialogPresentationMode.BOTTOM_SHEET)
             dialog.present(self)
+
+    def settings_dialog_should_float(self):
+        """True while the window is too small to hold the dialog as a
+        bottom sheet. Reads the default size when it tracks the window
+        (not maximized/fullscreen): notify::default-width fires before
+        the window is reallocated, so get_width() would still be the
+        old size there."""
+
+        if self.is_maximized() or self.is_fullscreen():
+            width, height = self.get_width(), self.get_height()
+        else:
+            width, height = self.get_default_size()
+            if width <= 0 or height <= 0:
+                width, height = self.get_width(), self.get_height()
+
+        return width < 360 or height < 240
 
     def on_settings_dialog_closed(self, dialog):
 
@@ -802,6 +818,12 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         dialog.set_child(None)
 
         self.reset_to_current_controls()
+
+        # on_size_check_dialog closed it to switch between attached and
+        # floating: open the replacement now that this one is gone.
+        if getattr(self, "_settings_dialog_reopen", False):
+            self._settings_dialog_reopen = False
+            GLib.idle_add(self.reopen_settings_dialog)
 
         return False
 
