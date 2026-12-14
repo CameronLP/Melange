@@ -71,8 +71,8 @@ that react to the same audio.
   - Every window remembers its settings and size.
 - **Mini visualizers only.** Turn the main visualizer off (menu › Main
   Visualizer) to save CPU and GPU while the mini visualizers keep running.
-- **Rendering controls.** Mesh size, framerate cap and render resolution
-  scale, for slower machines or for sharper output.
+- **Rendering controls.** Mesh size, framerate cap (60 fps by default) and
+  render resolution scale, for slower machines or for sharper output.
 - **Profiles and resets.** Save the current preferences as a named profile,
   and reset all preferences or all mini visualizers to their defaults.
 

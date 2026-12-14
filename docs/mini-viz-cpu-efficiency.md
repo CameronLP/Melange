@@ -154,3 +154,12 @@ degenerate 2x2 and 120x80 sizes).
 - Flatpak runs of the headless tests can leave a stray instance holding
   the output pipe open - the command looks hung after the test already
   finished. `flatpak ps` / `flatpak kill com.cameronlp.Melange` clears it.
+
+## Follow-up (2026-12-13)
+
+Further mini visualizer work is in `docs/app-efficiency-plan.md`
+(branch `perf/app-efficiency`): the shared FFT now runs in C through
+libgstfft (1.4 → 0.26 ms per chunk), Mirror Reflection renders its content
+once, and Waterfall, Terrain and Spectrogram are 43–73% cheaper per new
+row. Same-session A/B numbers are there; the table above is superseded for
+those kinds.
