@@ -1733,8 +1733,16 @@
       memory pressure in the journal, and Melange was still running.
       Not yet tied to Melange. The new mirror detached rendering is the
       first suspect (a lock hides every window), but its buffers are
-      capped at 4 and the audio backlog is bounded. Next: reproduce
-      while logging CPU/RSS/GPU memory of Melange and gnome-shell.
+      capped at 4 and the audio backlog is bounded.
+      Retest 2026-12-14 (build with the close_timers fix), logging
+      Melange and gnome-shell CPU/RSS/GPU memory every 10 s: locked
+      13:21-13:39 with Melange open, no freeze. Melange RSS 213 ->
+      215 MB, GPU memory 306 -> 267 MB, CPU avg 16% (max 58%); no
+      D-Bus timeouts or tracebacks. Not conclusive: unknown whether a
+      mirror and mini visualizer were open, and the machine suspended
+      partway through (resumed 13:38). Next: mirror + mini visualizer
+      open, audio playing, plugged in so it stays awake, locked 20-30
+      min.
 - [ ] Crash inside libadwaita (adw_breakpoint_transition under
       adw_dialog_host_size_allocate): close a mini visualizer's
       settings dialog, reopen and close it again within milliseconds
