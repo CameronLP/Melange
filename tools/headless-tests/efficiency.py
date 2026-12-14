@@ -1,7 +1,8 @@
 # Checks for the app-efficiency fixes (docs/app-efficiency-plan.md):
 # Framerate default, color sampling only while something uses the main
 # visualizer's colors, the pause snapshot freed on unpause, and the
-# audio-device refresh running its pactl query off the main thread.
+# audio-device refresh running its pactl query off the main thread, and
+# the `pactl subscribe` child dying with Melange even on SIGKILL.
 # Run like the other headless scripts (see README.md).
 import gi, os, time, threading
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
@@ -130,6 +131,42 @@ def run():
     before = list(win.audio_source_choices)
     win.on_pactl_event([("bogus", "Bogus")], win.pactl_event_generation - 1)
     check("stale pactl result ignored", win.audio_source_choices == before)
+
+    # pactl subscribe must not outlive a killed Melange: spawn it the way
+    # watch_audio_changes does (from a thread, with _die_with_parent) in a
+    # helper process, SIGKILL the helper, and the pactl child must go too.
+    import signal, subprocess, sys
+    helper = subprocess.Popen([sys.executable, "-c", (
+        "import subprocess, threading, time\n"
+        "from gi.repository import Gio\n"
+        "Gio.Resource.load('/app/share/melange/melange.gresource')._register()\n"
+        "from melange.window import _die_with_parent\n"
+        "def spawn():\n"
+        "    p = subprocess.Popen(['pactl', 'subscribe'], stdout=subprocess.PIPE,"
+        " text=True, preexec_fn=_die_with_parent)\n"
+        "    print(p.pid, flush=True)\n"
+        "    for _ in p.stdout: pass\n"
+        "threading.Thread(target=spawn, daemon=True).start()\n"
+        "time.sleep(60)\n")], stdout=subprocess.PIPE, text=True)
+    pactl_pid = int(helper.stdout.readline())
+    alive_before = os.path.exists(f"/proc/{pactl_pid}")
+    os.kill(helper.pid, signal.SIGKILL); helper.wait()
+    gone = False
+    for _ in range(100):
+        try:
+            os.waitpid(pactl_pid, os.WNOHANG)  # reap if reparented to us
+        except ChildProcessError:
+            pass
+        if not os.path.exists(f"/proc/{pactl_pid}"):
+            gone = True; break
+        time.sleep(0.02)
+    if not gone:
+        os.kill(pactl_pid, signal.SIGKILL)
+    check("pactl subscribe dies when Melange is SIGKILLed", alive_before and gone,
+          f"pid {pactl_pid} alive_before={alive_before} gone={gone}")
+    check("app's own pactl subscribe child is running",
+          getattr(win, "_pactl_process", None) is not None
+          and win._pactl_process.poll() is None)
 
 GLib.timeout_add(500, lambda: (go(), False)[1])
 app.run([])

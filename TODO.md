@@ -1679,9 +1679,11 @@
       `settings_split` (hangs like auxfuzz.py), bg.py expects 3
       background choices and the old default (there are 6 now,
       default System Theme). Found during the app-efficiency pass.
-- [ ] `pactl subscribe` outlives Melange when Melange is killed (the
+- [x] `pactl subscribe` outlives Melange when Melange is killed (the
       sandbox stays up holding it); headless test runs left several
-      behind. A PR_SET_PDEATHSIG for the child would fix it.
+      behind. Fixed 2026-12-14: the child is spawned with
+      PR_SET_PDEATHSIG(SIGTERM); efficiency.py checks it dies after a
+      SIGKILL (and fails without the fix).
 - [ ] auxfuzz.py (and toggle.py's settings-button checks) are stale
       against the current settings UI - they drive the old settings
       *sidebar* API (`settings_split`, `settings_button.set_active`,
