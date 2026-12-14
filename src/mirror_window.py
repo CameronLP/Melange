@@ -365,6 +365,11 @@ class MirrorWindow(Adw.ApplicationWindow):
 
         self.mouse_over_toolbar = False
 
+        # Replace, not add: an earlier timer (from mouse_move) left
+        # running is one on_close_request can no longer cancel.
+        if self.hide_timer:
+            GLib.source_remove(self.hide_timer)
+
         self.hide_timer = GLib.timeout_add_seconds(
             3,
             self.hide_toolbar
@@ -585,6 +590,19 @@ class MirrorWindow(Adw.ApplicationWindow):
             self.remove_action(action_name)
 
         self.run_dispose()
+
+        # destroy() unmaps the window, which can still send the header
+        # bar a "leave" (arming hide_timer after on_close_request
+        # cancelled it). A timer firing after the clear below raised
+        # AttributeError on the emptied window, so cancel every one.
+        for name, value in list(self.__dict__.items()):
+            if name.endswith("_timer") and isinstance(value, int) and value > 0:
+                # Some callbacks don't reset their id when they finish;
+                # removing a finished source would log a GLib warning.
+                source = GLib.MainContext.default().find_source_by_id(value)
+                if source is not None and not source.is_destroyed():
+                    source.destroy()
+
         self.__dict__.clear()
 
         return False
