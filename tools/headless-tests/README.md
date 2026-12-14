@@ -50,6 +50,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `rev2.py` | Reverse works for every kind and gradient |
 | `pan.py` | 3D pan and Center View; Main Visualizer Off page layout |
 | `settings_dialog.py` | Settings dialog: button/Escape/menu open and close, attached vs floating by window size, switching on resize |
+| `mirror_hidden.py` | Mirrors keep playing while the main window is covered or minimized: live frames, right way up, buffers recycled, switch back |
 | `dialog_close_race.py` | Known libadwaita crash repro (not PASS/FAIL; see TODO.md) |
 | `osc.py`, `peak.py`, `vstest.py`, `square.py`, `fit.py` | Oscilloscope, Peak, Vector Scope, square scopes, 3D framing |
 | `outline.py`, `npbg.py`, `ph2.py` | Now Playing outline, background, placeholder icon |

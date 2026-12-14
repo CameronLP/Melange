@@ -278,6 +278,15 @@ class MirrorWindow(Adw.ApplicationWindow):
             lambda *args: self.refresh_paintable()
         )
 
+        # While the main window is hidden (minimized or fully covered)
+        # the compositor stops its frame clock, the main
+        # visualizer stops rendering, and the WidgetPaintable above
+        # would show a frozen frame. Then show frames the main view
+        # renders on this window's clock instead (render_detached).
+        self.showing_detached = False
+        self.detached_serial = -1
+        self.picture.add_tick_callback(self.follow_primary_frames)
+
         self.connect(
             "notify::scale-factor",
             lambda *args: self.refresh_paintable()
@@ -383,6 +392,42 @@ class MirrorWindow(Adw.ApplicationWindow):
 
 
         return False
+
+    def follow_primary_frames(self, widget, frame_clock):
+
+        primary = self.primary
+
+        # The main window is closing (and closes its mirrors).
+        if primary is None or getattr(primary, "_closing", False):
+            return GLib.SOURCE_CONTINUE
+
+        view = getattr(primary, "projectm_view", None)
+
+        hidden = view is not None and view.frames_stalled()
+
+        if hidden:
+            due = view.frame_due(frame_clock.get_frame_time())
+            texture = view.render_detached(force=not self.showing_detached) if (
+                due or not self.showing_detached
+            ) else view.detached_texture
+
+            # Another mirror may have rendered this frame already.
+            if texture is not None and (
+                not self.showing_detached or view.detached_serial != self.detached_serial
+            ):
+                self.picture.set_paintable(texture)
+                self.showing_detached = True
+                self.detached_serial = view.detached_serial
+
+        elif self.showing_detached:
+            self.showing_detached = False
+            self.detached_serial = -1
+            self.refresh_paintable()
+
+            if view is not None:
+                view.end_detached()
+
+        return GLib.SOURCE_CONTINUE
 
     def refresh_paintable(self):
 

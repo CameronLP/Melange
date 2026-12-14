@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
-from gi.repository import Gtk, GLib
+from gi.repository import Gdk, Gtk, GLib
 
 # projectM's "Cream of the Crop" collection (Category/Subfolder/*.milk)
 # and the MilkDrop texture pack, both installed by flatpak modules into
@@ -68,6 +68,8 @@ GL_UNSIGNED_BYTE = 0x1401
 GL_TEXTURE_MIN_FILTER = 0x2801
 GL_TEXTURE_MAG_FILTER = 0x2800
 GL_LINEAR = 0x2601
+GL_NEAREST = 0x2600
+GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117
 GL_COLOR_ATTACHMENT0 = 0x8CE0
 GL_BLEND = 0x0BE2
 GL_SRC_ALPHA = 0x0302
@@ -194,6 +196,10 @@ def _load_libraries():
         ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_int
     ]
     gl.glBlitFramebuffer.argtypes = [ctypes.c_int] * 8 + [ctypes.c_uint, ctypes.c_uint]
+    gl.glFlush.argtypes = []
+    gl.glFenceSync.argtypes = [ctypes.c_uint, ctypes.c_uint]
+    gl.glFenceSync.restype = ctypes.c_void_p
+    gl.glDeleteSync.argtypes = [ctypes.c_void_p]
 
     # Brightness pass (see apply_brightness): blending plus a tiny
     # shader program that draws a fullscreen quad.
@@ -426,6 +432,22 @@ class ProjectMView(Gtk.GLArea):
         self.color_sample_interval = 0.15
         self.frozen = None               # (framebuffer, texture, width, height)
 
+        # Detached rendering (render_detached): while the main window is
+        # hidden (minimized or covered) its frame clock stops, and so
+        # does on_render - mirrors then show frames rendered here into
+        # textures. `detached_stage` is projectM's target; each frame is
+        # flipped into a texture from `detached_free` (reused once GTK
+        # lets go of it, see release_detached).
+        self.detached_stage = None       # (framebuffer, texture, width, height)
+        self.detached_free = []          # released export buffers
+        self.detached_in_use = 0
+        self.detached_out = {}           # texture id -> (buffer, fence) GTK holds
+        self.detached_done_fences = []   # deleted next time GL is current
+        self.detached_texture = None     # latest Gdk.Texture
+        self.detached_serial = 0         # bumped per detached frame
+        self.last_detached_time = 0.0
+        self.last_tick = time.monotonic()   # see frames_stalled
+
         self.set_required_version(3, 3)
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -484,6 +506,7 @@ class ProjectMView(Gtk.GLArea):
         self.make_current()
         self.free_offscreen()
         self.frozen = self.free_buffer(self.frozen)
+        self.free_detached()
         self.color_sample = self.free_buffer(self.color_sample)
         self.brightness_program = self.free_brightness_program(self.brightness_program)
 
@@ -505,25 +528,35 @@ class ProjectMView(Gtk.GLArea):
 
     def on_tick(self, widget, frame_clock):
 
-        if self.paused and not self.freeze_pending:
-            return GLib.SOURCE_CONTINUE
+        self.last_tick = time.monotonic()
 
-        # Frame Rate cap: skip frames until enough time has passed (a
-        # little early is fine - frames only come at the display rate).
+        if self.frame_due(frame_clock.get_frame_time()):
+            self.queue_render()
+
+        return GLib.SOURCE_CONTINUE
+
+    def frame_due(self, frame_time_us):
+        """Whether the next frame should be drawn now: not while paused,
+        and only as often as the Frame Rate cap allows (a little early
+        is fine - frames only come at the display rate). Asked by this
+        widget's own frame clock, and by a mirror's while the main
+        window is hidden (see render_detached)."""
+
+        if self.paused and not self.freeze_pending:
+            return False
+
         if self.frame_rate_cap > 0:
-            now = frame_clock.get_frame_time() / 1_000_000
+            now = frame_time_us / 1_000_000
 
             if (
                 self.last_frame_time is not None
                 and now - self.last_frame_time < 0.9 / self.frame_rate_cap
             ):
-                return GLib.SOURCE_CONTINUE
+                return False
 
             self.last_frame_time = now
 
-        self.queue_render()
-
-        return GLib.SOURCE_CONTINUE
+        return True
 
     # --- rendering ------------------------------------------------------
 
@@ -538,9 +571,21 @@ class ProjectMView(Gtk.GLArea):
         if width <= 0 or height <= 0:
             return True
 
+        framebuffer = ctypes.c_int(0)
+        _gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, ctypes.byref(framebuffer))
+
+        self.draw_frame(framebuffer.value, width, height)
+
+        return True
+
+    def draw_frame(self, framebuffer, width, height):
+        """One frame into `framebuffer` (width x height device pixels):
+        the GLArea's own, or detached_stage (render_detached)."""
+
         if self.paused and self.frozen is not None and not self.freeze_pending:
+            _gl.glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
             self.draw_frozen_frame(width, height)
-            return True
+            return
 
         # Unpaused: the kept frame (a full-size RGBA texture + FBO, ~33
         # MB of video memory at 4K) is no longer needed. Freed here
@@ -577,23 +622,20 @@ class ProjectMView(Gtk.GLArea):
                 self.handle, data, len(data) // 4, PROJECTM_STEREO
             )
 
-        framebuffer = ctypes.c_int(0)
-        _gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, ctypes.byref(framebuffer))
-
         # Render Scale: projectM draws into a smaller (or larger)
         # offscreen buffer, which is then scaled into the GLArea's.
         if self.render_scale != 1.0:
             target = self.ensure_offscreen(*self.render_size(width, height))
         else:
             self.free_offscreen()
-            target = framebuffer.value
+            target = framebuffer
 
         self.render_projectm_into(target)
 
-        if target != framebuffer.value:
+        if target != framebuffer:
             _, _, render_width, render_height = self.offscreen
             _gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, target)
-            _gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer.value)
+            _gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer)
             _gl.glBlitFramebuffer(
                 0, 0, render_width, render_height, 0, 0, width, height,
                 GL_COLOR_BUFFER_BIT, GL_LINEAR
@@ -601,7 +643,7 @@ class ProjectMView(Gtk.GLArea):
 
         # MilkDrop never used alpha and some presets leave it at 0,
         # which GTK would composite as transparent - force opaque.
-        _gl.glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.value)
+        _gl.glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
         _gl.glColorMask(0, 0, 0, 1)
         _gl.glClearColor(0.0, 0.0, 0.0, 1.0)
         _gl.glClear(GL_COLOR_BUFFER_BIT)
@@ -609,19 +651,178 @@ class ProjectMView(Gtk.GLArea):
 
         if self.freeze_pending:
             self.freeze_pending = False
-            self.store_frozen_frame(framebuffer.value, width, height)
+            self.store_frozen_frame(framebuffer, width, height)
 
         if self.brightness < 1.0:
-            self.apply_brightness(framebuffer.value, width, height)
+            self.apply_brightness(framebuffer, width, height)
 
         if self.on_colors is not None:
             now = time.monotonic()
             if now - self.last_color_sample >= self.color_sample_interval:
                 self.last_color_sample = now
                 if self.colors_wanted is None or self.colors_wanted():
-                    self.sample_colors(framebuffer.value, width, height)
+                    self.sample_colors(framebuffer, width, height)
 
-        return True
+    # --- detached rendering (mirrors while the main window is hidden) ---
+
+    def frames_stalled(self):
+        """True when this widget's window has stopped getting frames:
+        minimized or covered. Read from the frame clock itself (no tick
+        for 100 ms, 6 frames at 60 Hz) rather than the window's
+        suspended state, which GNOME only reports seconds later."""
+
+        return (
+            self.handle is not None
+            and self.get_mapped()
+            and time.monotonic() - self.last_tick > 0.1
+        )
+
+    def render_detached(self, force=False):
+        """Draw the next frame without the GLArea's own window and
+        return it as a Gdk.Texture (or None). For mirror windows while
+        the main window is hidden: GTK only re-renders a GLArea when
+        its own window paints, so the WidgetPaintable mirrors normally
+        show would freeze. Same size as the widget, so a mirror looks
+        just as it does otherwise. `force` skips the frame-due check
+        (the first frame after switching, which also shows a paused
+        frame)."""
+
+        if not self.handle or not self.size_known or not self.get_realized():
+            return None
+
+        scale = self.get_scale_factor()
+        width, height = self.get_width() * scale, self.get_height() * scale
+
+        if width <= 0 or height <= 0:
+            return None
+
+        now = time.monotonic()
+
+        if not force:
+            # Several mirrors (on different clocks) may each ask in the
+            # same frame; with no Frame Rate cap that would render once
+            # per mirror.
+            if now - self.last_detached_time < 1 / 240:
+                return self.detached_texture
+
+        # GTK hasn't let go of the last few frames yet (it shouldn't hold
+        # more than two or three): keep showing the latest.
+        if self.detached_in_use >= 4:
+            return self.detached_texture
+
+        self.make_current()
+        self.delete_done_fences()
+
+        if self.detached_stage is None or self.detached_stage[2:] != (width, height):
+            self.detached_stage = self.free_buffer(self.detached_stage)
+            self.detached_stage = self.make_buffer(width, height)
+
+        export = None
+
+        while self.detached_free:
+            candidate = self.detached_free.pop()
+
+            if candidate[2:] == (width, height):
+                export = candidate
+                break
+
+            self.free_buffer(candidate)
+
+        if export is None:
+            export = self.make_buffer(width, height)
+
+        _gl.glViewport(0, 0, width, height)
+        self.draw_frame(self.detached_stage[0], width, height)
+
+        # GL images are bottom-up; a GLArea flips its own when drawing,
+        # a plain texture isn't, so flip while copying out.
+        _gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, self.detached_stage[0])
+        _gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, export[0])
+        _gl.glBlitFramebuffer(
+            0, 0, width, height, 0, height, width, 0,
+            GL_COLOR_BUFFER_BIT, GL_NEAREST
+        )
+        _gl.glBindFramebuffer(GL_FRAMEBUFFER, 0)
+
+        builder = Gdk.GLTextureBuilder()
+        builder.set_context(self.get_context())
+        builder.set_id(export[1])
+        builder.set_width(width)
+        builder.set_height(height)
+        # GTK draws with its own GL context: hand it a fence so it waits
+        # for this frame, rather than blocking here with glFinish.
+        fence = _gl.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if fence:
+            builder.set_sync(fence)
+        _gl.glFlush()
+
+        self.detached_in_use += 1
+        # GDK wants non-NULL data with a release callback, but PyGObject
+        # hands the callback None, so the closure carries the id.
+        texture_id = export[1]
+        self.detached_out[texture_id] = (export, fence)
+        self.detached_texture = builder.build(
+            lambda *args: self.release_detached(texture_id), texture_id
+        )
+        self.detached_serial += 1
+        self.last_detached_time = now
+
+        return self.detached_texture
+
+    def release_detached(self, texture_id):
+
+        # GTK is done with this frame's texture. Called from wherever
+        # GTK drops it, so just queue the buffer for reuse - deleting
+        # needs the context current (render_detached / free_detached).
+        def give_back():
+            export, fence = self.detached_out.pop(texture_id, (None, None))
+            self.detached_in_use = max(0, self.detached_in_use - 1)
+            if self.handle:
+                if export is not None:
+                    self.detached_free.append(export)
+                if fence:
+                    self.detached_done_fences.append(fence)
+            return False
+
+        GLib.idle_add(give_back)
+
+    def delete_done_fences(self):
+
+        # Context is current. GDK waits on a frame's fence but leaves
+        # deleting it to us, once it has let go of that frame.
+        while self.detached_done_fences:
+            _gl.glDeleteSync(self.detached_done_fences.pop())
+
+    def end_detached(self):
+        """Back to normal rendering (the main window is visible again):
+        drop the latest frame and the stage buffer."""
+
+        if self.detached_texture is None and self.detached_stage is None:
+            return
+
+        self.detached_texture = None
+
+        if self.get_realized():
+            self.make_current()
+            self.delete_done_fences()
+            self.detached_stage = self.free_buffer(self.detached_stage)
+
+            while self.detached_free:
+                self.free_buffer(self.detached_free.pop())
+
+        # The GLArea's own buffer still holds the frame from before it
+        # was hidden; draw a fresh one.
+        self.queue_render()
+
+    def free_detached(self):
+
+        # Context is current (on_unrealize).
+        self.delete_done_fences()
+        self.detached_texture = None
+        self.detached_stage = self.free_buffer(self.detached_stage)
+
+        while self.detached_free:
+            self.free_buffer(self.detached_free.pop())
 
     # --- pause ----------------------------------------------------------
 
