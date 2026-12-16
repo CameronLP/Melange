@@ -16,13 +16,13 @@ that react to the same audio.
 
 | Dark | Light |
 | --- | --- |
-| ![Melange showing a preset, dark](docs/screenshots/main.png) | ![Melange with the preset browser, light](docs/screenshots/light.png) |
+| ![Melange showing a preset, dark](docs/screenshots/main.png) | ![Melange with the Visualizers sidebar, light](docs/screenshots/light.png) |
 
 | Preset browser | Preferences |
 | --- | --- |
-| ![The sidebar's preset browser](docs/screenshots/presets.png) | ![The Preferences sidebar, Window page](docs/screenshots/preferences.png) |
+| ![The sidebar's preset browser](docs/screenshots/presets.png) | ![The Preferences sidebar, Audio & Rendering page](docs/screenshots/preferences.png) |
 
-![Six mini visualizers: Spectrum, VU Meter, Vector Scope, 3D Terrain, Oscilloscope and Pipes](docs/screenshots/mini-visualizers.png)
+![Nine mini visualizers: Spectrum, VU Meter, Vector Scope, Oscilloscope, Spectrogram, X-Y Scope, 3D Terrain, 3D Waterfall and Pipes](docs/screenshots/mini-visualizers.png)
 
 ### Features
 
@@ -53,30 +53,37 @@ that react to the same audio.
   option to become opaque while the mouse is over the window.
 - **Right-click menu.** Right-click the visualizer for next/previous preset,
   favorite, pause, lock, shuffle, Hide Controls, Transparency Mode, Now
-  Playing, fullscreen, the preset browser, Load Preset… and Preferences.
+  Playing, fullscreen, the preset browser, Load Preset…, Preferences and
+  Close.
 - **Now Playing.** An overlay with the title, artist, album and artwork of
   whatever is playing (any MPRIS player), with placement, size, font, colour,
   text outline, background, auto-hide and periodic-fade options. Its text and
   background can each follow your own colour, the system theme, or the main
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
-  screen.
+  screen. They keep playing while the main window is minimized or covered.
 - **Mini visualizers.** Eleven kinds, each in its own small window: VU Meter,
   Peak Meter, Spectrum, Spectrogram, Oscilloscope, X-Y Scope, Vector Scope,
   3D Terrain, 3D Waterfall, Pipes and DVD Bounce.
   - Thirteen colour palettes, or colours matched to the main visualizer.
-  - Transparent, solid or main-visualizer-coloured backgrounds.
+  - Backgrounds that follow the system theme or the main visualizer, or are
+    light, dark, transparent or a colour of your own. The Visualizers sidebar
+    can set the background of all of them at once.
+  - A settings dialog for each, from the gear button or the right-click menu.
   - Compact Mode with no title bar, and windows that shrink down to small
     strips.
   - Every window remembers its settings and size.
 - **Mini visualizers only.** Turn the main visualizer off (menu › Main
   Visualizer) to save CPU and GPU while the mini visualizers keep running.
 - **Rendering controls.** Mesh size, framerate cap (60 fps by default) and
-  render resolution scale, for slower machines or for sharper output.
+  render resolution scale, for slower machines or for sharper output, and
+  Brightness, to tone down presets that flash too hard.
 - **Profiles and resets.** Save the current preferences as a named profile,
   and reset all preferences or all mini visualizers to their defaults.
 
-![A mini visualizer with its settings sidebar open](docs/screenshots/mini-settings.png)
+![The Now Playing overlay over a preset](docs/screenshots/now-playing.png)
+
+![The Spectrum mini visualizer with its settings dialog open](docs/screenshots/mini-settings.png)
 
 ## About this project
 
@@ -111,8 +118,13 @@ code before you rely on it. Bug reports and pull requests are welcome.
   set back to opaque so GTK doesn't composite the visualizer as transparent.
 - **Render scale:** below 1.0, frames are drawn to a smaller offscreen
   framebuffer and scaled up.
+- **Brightness:** below 100%, a translucent black layer is blended over each
+  finished frame on the GPU.
 - **Pause:** the last frame is kept and redrawn. projectM does no work and
   captured audio is dropped.
+- **Mirrors:** a mirror normally paints the main view. GNOME stops a hidden
+  window's frames, so while the main window is minimized or covered the
+  mirrors drive the rendering themselves, into an offscreen buffer.
 
 ### Presets
 
@@ -136,16 +148,21 @@ different output under Preferences › Audio & Rendering › Audio Source.
 
 ### Mini visualizers
 
-Mini visualizers (`src/aux_window.py`) are plain GTK windows drawn with Cairo.
-They don't use projectM.
+Mini visualizers (`src/aux_window.py`, on top of
+`src/mini_visualizer_base.py`) are plain GTK windows drawn with Cairo. They
+don't use projectM.
 
-- **Frequency analysis:** a small FFT runs on the latest audio. The result
-  is cached, so mini visualizers analysing the same audio don't repeat the
-  work.
-- **Main visualizer colours:** while a mini visualizer is open, the main view
-  shrinks its frame to 32×32 on the GPU twice a second and reads it back
-  (4 KB). The lit pixels are sorted into a five-colour palette, which mini
-  visualizers can match.
+- **Frequency analysis:** a 2048-point FFT runs on the latest audio, using
+  GStreamer's C library (`libgstfft`). The result is shared, so mini
+  visualizers analysing the same audio don't repeat the work, and it's
+  skipped when none of the open ones need it.
+- **Main visualizer colours:** while a mini visualizer or Now Playing uses the
+  main visualizer's colours, the main view shrinks its frame to 32×32 on the
+  GPU and reads it back (4 KB), every 0.15 seconds by default (Visualizers ›
+  Color Sampling Rate). The lit pixels are sorted into a five-colour palette.
+- **Settings dialogs:** each kind's settings are described as a list in
+  `src/kind_settings.py`, and `src/mini_viz_settings.py` builds the dialog
+  from it. The same list decides what gets saved.
 - **Settings:** each kind's settings and window size are saved to
   `mini_visualizers.json`.
 
@@ -177,7 +194,7 @@ Melange keeps its files in `~/.var/app/com.cameronlp.Melange/config/melange/`:
 | `projectm-playlists.json` | Saved playlists |
 | `profiles.json` | Saved preference profiles |
 | `user-presets.json` | Presets you opened from files (their paths) |
-| `settings.json` | Preferences, theme, window size, and the Shuffle, Now Playing and queue options |
+| `settings.json` | Preferences, theme, window size, the Shuffle, Now Playing and queue options, and the Visualizers sidebar's background and colour sampling options |
 | `mini_visualizers.json` | Each mini visualizer's settings and size |
 
 Preferences are remembered between launches (except the audio source),
@@ -229,13 +246,17 @@ flatpak run com.cameronlp.Melange
 The first build also compiles libprojectM and downloads the preset collection,
 so it takes a while.
 
-Unit tests for the preset logic, run with the app's own Python (it needs
+Unit tests for the preset logic and the mini visualizers' saved settings, run with the app's own Python (it needs
 PyGObject):
 
 ```sh
 flatpak run --filesystem="$PWD" --cwd="$PWD" --command=python3 \
     com.cameronlp.Melange -m unittest discover tests
 ```
+
+`tools/headless-tests/` has scripts that drive the installed app in a headless
+compositor; its [README](tools/headless-tests/README.md) explains how to run
+them. One of them takes the screenshots above.
 
 ## Permissions
 
@@ -269,13 +290,17 @@ src/window.py                  Main window: sidebar, preferences, Now Playing, a
 src/window.ui                  Main window layout and menu
 src/projectm_view.py           libprojectM in a Gtk.GLArea (ctypes)
 src/preset_manager.py          Preset history, shuffle, queue, playlists, cycling
-src/aux_window.py              Mini visualizers
+src/aux_window.py              Mini visualizers: each kind's state and drawing
+src/mini_visualizer_base.py    Mini visualizers: shared window, palettes, saving
+src/kind_settings.py           Mini visualizers: each kind's settings
+src/mini_viz_settings.py       Mini visualizers: builds settings dialogs
 src/mirror_window.py           Mirror windows
 src/now_playing.py             MPRIS track and artwork
 src/cursor_hider.py            Fullscreen pointer hiding
 src/style.css                  App styling
 data/                          Desktop entry, AppStream metadata, icons
-tests/                         Unit tests for the preset logic
+tests/                         Unit tests
+tools/headless-tests/          Scripts that test the real app, headless
 docs/                          Screenshots and notes
 ```
 

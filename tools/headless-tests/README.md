@@ -38,6 +38,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 
 | Script | Checks |
 | --- | --- |
+| `screenshots.py` | Takes the screenshots in `docs/screenshots/` (not PASS/FAIL): copy the PNGs it's named for from `$OUT_DIR`. Uses made-up audio, track and device names, so it needs no null sink |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
 | `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |
