@@ -99,7 +99,8 @@ viewport and a fade, not an offscreen group.
 - [x] Cut the fixed per-frame floor (see Spike results) before phase 2
 - [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
 - [x] Phase 2: Oscilloscope on GL (below)
-- [ ] Phase 2: X-Y, Vector Scope, VU, Peak, DVD
+- [x] Phase 2: X-Y Scope on GL (below)
+- [ ] Phase 2: Vector Scope, VU, Peak, DVD
 
 ## Spike results (2026-12-19)
 
@@ -225,3 +226,28 @@ and the angle under auto-rotate.
 | Fire by amplitude, 5 px, 2048 samples, no trigger | 33.3% | 3.1% |
 
 Drawn from identical frozen samples, the Cairo and GL pictures match.
+
+## X-Y Scope on GL (2026-12-19)
+
+- `XYRenderer`: the crosshair (when labels are on) is drawn in one
+  full-window pass. The trace is straight segments, or Catmull-Rom
+  curves tessellated into 6 pieces per segment in the vertex shader,
+  drawn with the Oscilloscope's antialiased segment shader.
+- Cairo stroked the solid trace as one path at 85%, so where it
+  crossed itself it didn't get brighter. GL matches that: the trace is
+  drawn into an offscreen buffer (`_Target`, which Vector Scope's
+  trails will reuse) with MAX blending, then laid over at 85%.
+- The Points subsampling (evenly spaced, ending on the last sample),
+  Goniometer, Maintain Aspect Ratio and X/Y scale all work as before.
+  The labels stay in the Cairo layer.
+
+| Case (test loop is mono, so a diagonal line) | Cairo | GL |
+|---|---|---|
+| Defaults (curved, solid) | 7.2% | 3.0% |
+| Straight, Candy gradient, 3 px | 5.4% | 3.1% |
+| Goniometer, 256 points, no letterbox | 3.6% | 3.2% |
+
+With real stereo content Cairo costs more, because more of the trace
+is on screen. Drawn from identical frozen stereo samples (Lissajous
+figures plus noise), the Cairo and GL pictures match for curved/solid,
+straight/gradient and goniometer/gradient.
