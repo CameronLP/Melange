@@ -4701,7 +4701,10 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return [
             ("sensitivity", *scale_field(self.sensitivity_scale)),
-            ("reactivity", *scale_field(self.reactivity_scale)),
+            # Rounded: values saved when it moved in 0.05 steps (1.05)
+            # would otherwise sit between two of its 0.1 steps.
+            ("reactivity", self.reactivity_scale.get_value,
+             lambda value: self.reactivity_scale.set_value(round(float(value), 1))),
             ("cycle_interval", *scale_field(self.cycle_interval_scale)),
             ("cycle_jitter", *scale_field(self.cycle_jitter_scale)),
             ("blend_time", *scale_field(self.blend_time_scale)),
@@ -6823,11 +6826,11 @@ class MelangeWindow(Adw.ApplicationWindow):
     def build_reactivity_control(self):
 
         def format_reactivity(value):
-            return f"{value:.2f}x"
+            return f"{value:.1f}x"
 
         row = self.build_slider_row(
             "Reactivity",
-            0.5, 3.0, 0.05, 1.0,
+            0.5, 3.0, 0.1, 1.0,
             format_reactivity,
             lambda value: self.projectm_view and self.projectm_view.set_reactivity(value),
             store_as="reactivity_scale"
