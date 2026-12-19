@@ -30,7 +30,6 @@ def render(aw, w, h):
     cr = cairo.Context(surf)
     aw.last_spectrogram_frame_time = 0.0
     aw.last_waterfall_frame_time = 0.0
-    aw.last_pipes_band_frame_time = 0.0
     aw.on_draw(aw.drawing_area, cr, w, h)
     surf.flush()
 
@@ -153,11 +152,6 @@ SETTINGS_CASES = {
     "dvd": [
         {},
         dict(dvd_beats_enabled=True, case="beats"),
-    ],
-    "pipes": [
-        {},
-        dict(pipes_max_pipes=16, case="16 pipes"),
-        dict(pipes_beats_enabled=True, case="beats"),
     ],
 }
 

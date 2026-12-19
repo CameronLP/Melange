@@ -9,7 +9,7 @@
 #   expens    ms per draw frame that appends a new column/row (the
 #             steady-state cost for spectrogram/waterfall, and
 #             any 3D kind while the camera rotates)
-#   tick      ms per dvd_tick()/pipes_tick() + draw (their own timers)
+#   tick      ms per dvd_tick() + draw (its own timer)
 #
 # Plus a cProfile top-15 for the heaviest kinds, and a shared-FFT
 # reference number (what window.py pays once per chunk).
@@ -33,11 +33,11 @@ DEFAULT_SIZES = {
     "vu": (360, 220), "xy": (400, 400), "oscilloscope": (360, 220),
     "vectorscope": (400, 400), "spectrum": (360, 220), "spectrogram": (360, 220),
     "waterfall": (520, 360), "peak": (360, 220),
-    "dvd": (480, 320), "pipes": (520, 360),
+    "dvd": (480, 320),
 }
-SPECTRAL = ("spectrum", "spectrogram", "waterfall", "pipes")
+SPECTRAL = ("spectrum", "spectrogram", "waterfall")
 KINDS = ["vu", "peak", "oscilloscope", "xy", "vectorscope", "spectrum",
-         "spectrogram", "waterfall", "dvd", "pipes"]
+         "spectrogram", "waterfall", "dvd"]
 
 CHUNK = 1024  # stereo frames per push_audio call
 
@@ -93,7 +93,6 @@ def feed(aw, n):
 def force_new_row(aw):
     aw.last_spectrogram_frame_time = 0.0
     aw.last_waterfall_frame_time = 0.0
-    aw.last_pipes_band_frame_time = 0.0
 
 def bench_draw(aw, w, h, frames, prep=None, warm=12):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
@@ -121,7 +120,7 @@ def bench_tick(aw, w, h, calls):
     # tick + draw, as the per-timer-frame cost the app actually pays
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     cr = cairo.Context(surf)
-    tick = aw.dvd_tick if aw.kind == "dvd" else aw.pipes_tick
+    tick = aw.dvd_tick
     for _ in range(10):
         tick(); aw.on_draw(aw.drawing_area, cr, w, h)
     t0 = time.perf_counter()
@@ -199,7 +198,6 @@ VARIANTS = {
         ("flat", lambda w: setattr(w, "waterfall_height_scale", 0.0)),
         ("tall", lambda w: setattr(w, "waterfall_height_scale", 2.0)),
     ],
-    "pipes": [("12 pipes", lambda w: setattr(w, "pipes_max_pipes", 12))],
     "peak": [("outline", lambda w: setattr(w, "led_peak_style", "outline"))],
 }
 
@@ -221,7 +219,7 @@ def run():
     for kind in KINDS:
         w, h = DEFAULT_SIZES[kind]
         aw = A.AuxVisualizerWindow(win, kind)
-        if kind in ("dvd", "pipes"):
+        if kind == "dvd":
             aw.present()
         feed(aw, 6)
         r = {"kind": kind}
@@ -245,7 +243,7 @@ def run():
             aw = A.AuxVisualizerWindow(win, kind)
             feed(aw, 6)
 
-        if kind in ("dvd", "pipes"):
+        if kind == "dvd":
             # window needs a real allocation for the tick to run
             for _ in range(40):
                 GLib.main_context_default().iteration(False)
