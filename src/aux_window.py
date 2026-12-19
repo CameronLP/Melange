@@ -29,6 +29,7 @@ from pathlib import Path
 import math
 import cmath
 import ctypes
+from array import array
 import random
 import time
 from collections import deque
@@ -313,6 +314,11 @@ def rainbow_run_level(key):
 # gain).
 SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
 
+# Spectral kinds that read only the mono mix, never the per-channel
+# samples (self.left / self.right): with only these open, the forwarder
+# skips building the left/right lists.
+MONO_ONLY_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall")
+
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
 # neighboring bins that a hard-edged buffer would otherwise cause).
@@ -438,6 +444,8 @@ def _gst_fft():
             lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
             lib.gst_fft_f32_fft.restype = None
             lib.gst_fft_f32_fft.argtypes = [ctypes.c_void_p] * 3
+            lib.gst_fft_f32_window.restype = None
+            lib.gst_fft_f32_window.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
 
             handle = lib.gst_fft_f32_new(FFT_SIZE, False)
 
@@ -446,6 +454,7 @@ def _gst_fft():
 
             _GST_FFT = (
                 lib.gst_fft_f32_fft,
+                lib.gst_fft_f32_window,
                 handle,
                 (ctypes.c_float * FFT_SIZE)(),
                 # FFT_SIZE / 2 + 1 complex results, as float pairs.
@@ -458,6 +467,9 @@ def _gst_fft():
     return _GST_FFT
 
 
+GST_FFT_WINDOW_HANN = 2
+
+
 def spectrum_magnitudes(buffer):
 
     if len(buffer) != FFT_SIZE:
@@ -465,18 +477,43 @@ def spectrum_magnitudes(buffer):
             f"spectrum_magnitudes expects exactly {FFT_SIZE} samples, got {len(buffer)}"
         )
 
-    windowed = [s * w for s, w in zip(buffer, _HANN_WINDOW)]
     fft = _gst_fft()
 
     if not fft:
-        return real_fft_magnitudes(windowed)
+        return real_fft_magnitudes([s * w for s, w in zip(buffer, _HANN_WINDOW)])
 
-    run, handle, time_data, freq_data = fft
-    time_data[:] = windowed
+    # Copy in one memmove and window in C: the per-sample Python loop
+    # and element-wise ctypes assignment were most of this function's
+    # cost. GStreamer's Hann is the periodic form (i / N rather than
+    # i / (N - 1)): at most 0.0012 off the Python window's values.
+    run, window, handle, time_data, freq_data = fft
+    samples = array("f", buffer)
+    ctypes.memmove(time_data, samples.buffer_info()[0], FFT_SIZE * 4)
+    window(handle, time_data, GST_FFT_WINDOW_HANN)
     run(handle, time_data, freq_data)
     pairs = freq_data[:FFT_SIZE]
 
     return list(map(math.hypot, pairs[0::2], pairs[1::2]))
+
+
+class SharedSpectrum:
+    """The FFT of the forwarder's shared mono buffer, computed the first
+    time a window asks for it after a new chunk. Chunks arrive ~43 times
+    a second and frames are drawn at most ~21 (and not at all while a
+    window is hidden), so computing it per chunk did twice the work."""
+
+    __slots__ = ("buffer", "_magnitudes")
+
+    def __init__(self, buffer):
+
+        self.buffer = buffer
+        self._magnitudes = None
+
+    def magnitudes(self):
+
+        if self._magnitudes is None:
+            self._magnitudes = spectrum_magnitudes(self.buffer)
+        return self._magnitudes
 
 
 class AuxVisualizerWindow(MiniVisualizerWindow):
@@ -2515,7 +2552,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         locally from ``self.spectrum_buffer``."""
         shared = getattr(self, "_shared_magnitudes", None)
         if shared is not None:
-            return shared
+            return shared.magnitudes() if isinstance(shared, SharedSpectrum) else shared
         return spectrum_magnitudes(self.spectrum_buffer)
 
 

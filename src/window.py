@@ -36,7 +36,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
-from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS
+from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS, MONO_ONLY_AUX_KINDS, SharedSpectrum
 from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT
 from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
@@ -2903,13 +2903,25 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         samples = array.array("h")
         samples.frombytes(data)
+        even, odd = samples[0::2], samples[1::2]
+        windows = self.aux_windows.values()
 
-        left = [s / 32768.0 for s in samples[0::2]]
-        right = [s / 32768.0 for s in samples[1::2]]
+        # Per-channel floats only when an open window reads them (meters,
+        # scopes, DVD, Pipes, or any window with its own gain); Spectrum,
+        # Spectrogram, Terrain and Waterfall use only the mono mix.
+        if any(w.kind not in MONO_ONLY_AUX_KINDS or w.gain != 1.0 for w in windows):
+            left = [s * (1 / 32768.0) for s in even]
+            right = [s * (1 / 32768.0) for s in odd]
+        else:
+            left = right = ()
 
-        # Mixed once here, reused by every spectral window (instead
-        # of each re-mixing its own L/R per chunk - see push_audio).
-        mono = [(l + r) / 2.0 for l, r in zip(left, right)]
+        # Mixed once here, straight from the int16 samples, and reused by
+        # every spectral window (instead of each re-mixing its own L/R
+        # per chunk - see push_audio).
+        if any(w.kind in SPECTRAL_AUX_KINDS for w in windows):
+            mono = [(l + r) * (1 / 65536.0) for l, r in zip(even, odd)]
+        else:
+            mono = None
 
         # The shared mono buffer + 2048-point FFT are only worth
         # maintaining while at least one open window can actually use
@@ -2928,7 +2940,8 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.shared_spectrum_buffer.extend(mono)
 
             if len(self.shared_spectrum_buffer) == FFT_SIZE:
-                self.shared_magnitudes = spectrum_magnitudes(self.shared_spectrum_buffer)
+                # Computed on first use, not here: see SharedSpectrum.
+                self.shared_magnitudes = SharedSpectrum(self.shared_spectrum_buffer)
             else:
                 self.shared_magnitudes = None
 

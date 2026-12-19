@@ -96,7 +96,7 @@ viewport and a fade, not an offscreen group.
 
 - [x] Plan (this doc)
 - [x] Phase 1 spike: Spectrum + Spectrogram on GL, measured (below)
-- [ ] Cut the fixed per-frame floor (see Spike results) before phase 2
+- [x] Cut the fixed per-frame floor (see Spike results) before phase 2
 
 ## Spike results (2026-12-19)
 
@@ -135,3 +135,35 @@ Found on the way: in GTK 4.20 a GLArea needs `queue_render()` (plain
 `queue_draw()` doesn't re-render), and queueing it from inside another
 widget's draw function stalls the window's frame clock to ~1 frame/s,
 so the labels layer defers it to an idle callback.
+
+## Audio path cut (2026-12-19)
+
+- `forward_audio_to_aux_windows` builds left/right float lists only when
+  an open window reads them (not for Spectrum, Spectrogram, Terrain,
+  Waterfall at neutral gain), and the mono mix in one pass straight from
+  the int16 samples.
+- The shared FFT is a `SharedSpectrum`, computed the first time a frame
+  asks for it after a new chunk: ~21/s instead of ~43/s, and never for a
+  hidden window.
+- `spectrum_magnitudes` copies with one memmove and windows in C
+  (`gst_fft_f32_window`, periodic Hann: magnitudes within 0.04% of the
+  peak of the old ones, bar heights within 0.00015).
+
+Same measurement as above:
+
+| Case | Cairo | GL |
+|---|---|---|
+| Spectrum LED (default) | 7.1% | 3.4% |
+| LED, gradient + peak hold, 48 bars | 11.1% | 3.4% |
+| LED, classic, outline hold | 7.3% | 3.4% |
+| Smooth, gradient, mirror, hold | 6.5% | 3.6% |
+| Spectrogram | 2.7% | 2.8% |
+| Spectrogram, vertical, mirror | 3.4% | 3.1% |
+
+Both renderers got cheaper (the audio path is shared). Profile of the GL
+Spectrum window now: audio forwarding 0.8% (was 3.7%), FFT 0.55%, the
+whole GL frame including the FFT 1.45%; the rest is GTK's frame work.
+
+Regression runs (headless): drawfuzz 51/51, vstest 3/3, colors 19/19,
+rev2 126/126. `peak.py` and `osc.py` fail identically on main (stale
+row names, `KeyError: 'Scale'` / `'Line Width'`), not from this change.
