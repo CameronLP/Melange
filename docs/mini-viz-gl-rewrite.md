@@ -102,6 +102,7 @@ viewport and a fade, not an offscreen group.
 - [x] Phase 2: X-Y Scope on GL (below)
 - [x] Phase 2: Vector Scope on GL (below)
 - [x] Pipes removed
+- [x] Silence gate: mini visualizers hold their last frame after 3 s of digital silence (peak ≤ 4/32767); Preferences › Mini Visualizers › Keep Drawing During Silence turns it off
 - [ ] Phase 2: VU, Peak, DVD
 
 ## Spike results (2026-12-19)
