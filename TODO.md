@@ -174,6 +174,11 @@
             window drag, drawing helpers) and shared module pieces
             (palettes, choices, persistence, sizes, titles), moved
             unchanged by script. AuxVisualizerWindow inherits from it.
+      - **2026-12-19: superseded by the GPU rewrite,
+        docs/mini-viz-gl-rewrite.md** (Cairo drawing was ~84% of a
+        core; kinds move to GL shaders one by one, Pipes removed,
+        Terrain merged into Waterfall). Steps 2-3 below are folded
+        into it; kept for the reasoning.
       - [ ] Step 2: one class per kind (vu.py, peak.py, spectrum.py,
             spectrogram.py, oscilloscope.py, xy.py, vectorscope.py,
             terrain.py, waterfall.py, pipes.py, dvd.py), each holding
