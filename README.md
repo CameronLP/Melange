@@ -22,7 +22,7 @@ that react to the same audio.
 | --- | --- |
 | ![The sidebar's preset browser](docs/screenshots/presets.png) | ![The Preferences sidebar, Audio & Rendering page](docs/screenshots/preferences.png) |
 
-![Nine mini visualizers: Spectrum, VU Meter, Vector Scope, Oscilloscope, Spectrogram, X-Y Scope, 3D Terrain, 3D Waterfall and Pipes](docs/screenshots/mini-visualizers.png)
+![Nine mini visualizers: Spectrum, VU Meter, Vector Scope, Oscilloscope, Spectrogram, X-Y Scope, Peak Meter, 3D Waterfall and DVD Bounce](docs/screenshots/mini-visualizers.png)
 
 ### Features
 
@@ -62,9 +62,9 @@ that react to the same audio.
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
   screen. They keep playing while the main window is minimized or covered.
-- **Mini visualizers.** Ten kinds, each in its own small window: VU Meter,
+- **Mini visualizers.** Nine kinds, each in its own small window: VU Meter,
   Peak Meter, Spectrum, Spectrogram, Oscilloscope, X-Y Scope, Vector Scope,
-  3D Waterfall, Pipes and DVD Bounce.
+  3D Waterfall and DVD Bounce.
   - Thirteen colour palettes, or colours matched to the main visualizer.
   - Backgrounds that follow the system theme or the main visualizer, or are
     light, dark, transparent or a colour of your own. The Visualizers sidebar

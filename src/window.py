@@ -84,7 +84,6 @@ AUX_WINDOW_ACTIONS = {
     "spectrogram": "show-spectrogram",
     "waterfall": "show-waterfall",
     "dvd": "show-dvd-bounce",
-    "pipes": "show-pipes",
 }
 
 Gst.init(None)
@@ -1368,7 +1367,7 @@ class MelangeWindow(Adw.ApplicationWindow):
     # stays fully visible/reachable, regardless of the configured
     # opacity level. Instant by default (transparency_fade_ms == 0) -
     # only steps through a GLib timer, same repeating-timeout shape as
-    # the DVD/Pipes tick timers, when a duration is actually set.
+    # the DVD tick timer, when a duration is actually set.
     def animate_opacity(self, target):
 
         if self.opacity_fade_timer:
@@ -2934,7 +2933,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         windows = self.aux_windows.values()
 
         # Per-channel floats only when an open window reads them (meters,
-        # scopes, DVD, Pipes, or any window with its own gain); Spectrum,
+        # scopes, DVD, or any window with its own gain); Spectrum,
         # Spectrogram and Waterfall use only the mono mix.
         if any(w.kind not in MONO_ONLY_AUX_KINDS or w.gain != 1.0 for w in windows):
             left = [s * (1 / 32768.0) for s in even]
@@ -5088,7 +5087,6 @@ class MelangeWindow(Adw.ApplicationWindow):
         )),
         ("Fun", (
             ("DVD Bounce", "show-dvd-bounce"),
-            ("Pipes", "show-pipes"),
         )),
     )
 

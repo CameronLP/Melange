@@ -22,7 +22,7 @@ def run(win):
     scale = next(w for w in o.iter_widgets(o.settings_rows["Line Width"]) if isinstance(w, Gtk.Scale)); scale.set_value(4.0)
     thick = lit(o)
     check("Oscilloscope Line Width thickens the trace", o.scope_line_width == 4.0 and thick > thin * 2, f"{thin} -> {thick} lit px")
-    p = A.AuxVisualizerWindow(win, "pipes"); p.present()
+    p = A.AuxVisualizerWindow(win, "dvd"); p.present()
     def a():
         p.lookup_action("compact-mode").change_state(GLib.Variant("b", True))
         p.mouse_move(None, 100, 100)

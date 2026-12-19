@@ -85,8 +85,8 @@ class Choice(Setting):
 class Color(Setting):
     """Color picker (Adw.ActionRow + Gtk.ColorDialogButton).
 
-    `index` targets one element of a list-valued attribute (e.g. the four
-    `pipes_band_colors`); otherwise the whole attribute is set.
+    `index` targets one element of a list-valued attribute; otherwise the
+    whole attribute is set.
     """
     index: Optional[int] = None
 
