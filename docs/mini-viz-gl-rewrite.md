@@ -100,7 +100,8 @@ viewport and a fade, not an offscreen group.
 - [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
 - [x] Phase 2: Oscilloscope on GL (below)
 - [x] Phase 2: X-Y Scope on GL (below)
-- [ ] Phase 2: Vector Scope, VU, Peak, DVD
+- [x] Phase 2: Vector Scope on GL (below)
+- [ ] Phase 2: VU, Peak, DVD
 
 ## Spike results (2026-12-19)
 
@@ -251,3 +252,30 @@ With real stereo content Cairo costs more, because more of the trace
 is on screen. Drawn from identical frozen stereo samples (Lissajous
 figures plus noise), the Cairo and GL pictures match for curved/solid,
 straight/gradient and goniometer/gradient.
+
+## Vector Scope on GL (2026-12-19)
+
+- `VectorScopeRenderer`: the phosphor trail is a persistent offscreen
+  `_Target`. Each frame it fades like the Cairo version: background
+  colour at (1 − Persistence) laid over, or with a transparent
+  background everything already there is multiplied by Persistence
+  (Cairo's DEST_OUT).
+- The frame's dots are antialiased squares built from a samples
+  texture in the vertex shader. They are drawn into a second target
+  with MAX blending (Cairo filled them as one path) and laid onto the
+  trail at 85%.
+- The trail goes on the window in one pass with the axes and, without
+  Auto Gain, the full-scale diamond. Auto Gain is
+  `vector_auto_gain_step`, the same envelope as before.
+- The M/S labels and the Corr readout are in the Cairo layer. While
+  labels are on, it is redrawn 10 times a second so Corr stays live.
+
+| Case (test loop is mono) | Cairo | GL |
+|---|---|---|
+| Defaults (labels, Corr) | 7.4% | 4.1% |
+| Fire gradient, 3 px dots, 0.97 persistence | 7.9% | 4.3% |
+| Transparent, fixed gain, no labels | 6.0% | 2.9% |
+
+After 40 frames of identical stereo input, the Cairo and GL trails
+match (solid, gradient with big dots, and transparent with the
+diamond).
