@@ -29,7 +29,6 @@ def render(aw, w, h):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     cr = cairo.Context(surf)
     aw.last_spectrogram_frame_time = 0.0
-    aw.last_terrain_frame_time = 0.0
     aw.last_waterfall_frame_time = 0.0
     aw.last_pipes_band_frame_time = 0.0
     aw.on_draw(aw.drawing_area, cr, w, h)
@@ -71,8 +70,7 @@ def run(win):
             aw = A.AuxVisualizerWindow(win, kind)
             aw.color_sync = 1.0
             aw.reverse_colors = True
-            for attr in ("spectrogram_palette", "terrain_palette",
-                         "waterfall_palette"):
+            for attr in ("spectrogram_palette", "waterfall_palette"):
                 if hasattr(aw, attr): setattr(aw, attr, "main")
             aw.push_audio(l, r, None, mono)
             wins.append(aw)
@@ -133,12 +131,6 @@ SETTINGS_CASES = {
         dict(spectrogram_palette="gradient", case="gradient lo/hi"),
         dict(spectrogram_speed=4.0, case="speed 4"),
         dict(spectrogram_vertical=True, case="vertical"),
-    ],
-    "terrain": [
-        {},
-        dict(terrain_palette="main", case="main"),
-        dict(terrain_palette="gradient", terrain_color_ceiling=0.05, case="gradient ceiling .05"),
-        dict(terrain_auto_rotate=True, case="auto-rotate"),
     ],
     "waterfall": [
         {},

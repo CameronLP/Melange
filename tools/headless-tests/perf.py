@@ -5,9 +5,9 @@
 # Not PASS/FAIL - it prints measurements:
 #
 #   push      ms per push_audio() call (1024 stereo frames, gain 1.0)
-#   cheap     ms per draw frame with no new spectrogram/terrain row
+#   cheap     ms per draw frame with no new spectrogram/waterfall row
 #   expens    ms per draw frame that appends a new column/row (the
-#             steady-state cost for spectrogram/terrain/waterfall, and
+#             steady-state cost for spectrogram/waterfall, and
 #             any 3D kind while the camera rotates)
 #   tick      ms per dvd_tick()/pipes_tick() + draw (their own timers)
 #
@@ -32,12 +32,12 @@ app = MelangeApplication(); app.set_flags(app.get_flags() | Gio.ApplicationFlags
 DEFAULT_SIZES = {
     "vu": (360, 220), "xy": (400, 400), "oscilloscope": (360, 220),
     "vectorscope": (400, 400), "spectrum": (360, 220), "spectrogram": (360, 220),
-    "terrain": (520, 360), "waterfall": (520, 360), "peak": (360, 220),
+    "waterfall": (520, 360), "peak": (360, 220),
     "dvd": (480, 320), "pipes": (520, 360),
 }
-SPECTRAL = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
+SPECTRAL = ("spectrum", "spectrogram", "waterfall", "pipes")
 KINDS = ["vu", "peak", "oscilloscope", "xy", "vectorscope", "spectrum",
-         "spectrogram", "terrain", "waterfall", "dvd", "pipes"]
+         "spectrogram", "waterfall", "dvd", "pipes"]
 
 CHUNK = 1024  # stereo frames per push_audio call
 
@@ -92,7 +92,6 @@ def feed(aw, n):
 
 def force_new_row(aw):
     aw.last_spectrogram_frame_time = 0.0
-    aw.last_terrain_frame_time = 0.0
     aw.last_waterfall_frame_time = 0.0
     aw.last_pipes_band_frame_time = 0.0
 
@@ -136,7 +135,7 @@ def bench_match(aw, w, h, groups=12, per_group=15, prep=None):
     app does while any aux window is open. Returns (ms for the first
     frame after a palette update, ms for the frames between)."""
     aw.color_sync = 1.0
-    for attr in ("spectrogram_palette", "terrain_palette", "waterfall_palette"):
+    for attr in ("spectrogram_palette", "waterfall_palette"):
         if hasattr(aw, attr):
             setattr(aw, attr, "main")
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
@@ -194,7 +193,6 @@ VARIANTS = {
     ],
     "vu": [("led", lambda w: setattr(w, "vu_style", "led")),
            ("needle", lambda w: setattr(w, "vu_style", "needle"))],
-    "terrain": [("auto-rotate", lambda w: setattr(w, "terrain_auto_rotate", True))],
     "waterfall": [
         ("auto-rotate", lambda w: setattr(w, "waterfall_auto_rotate", True)),
         ("untextured", lambda w: setattr(w, "waterfall_textured", False)),

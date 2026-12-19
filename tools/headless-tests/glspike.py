@@ -110,7 +110,16 @@ CASES = [
     ("spectrogram-vertical-mirror", "spectrogram", {"spectrogram_vertical": True,
                                                     "mirror_reflection": True,
                                                     "spectrogram_palette": "viridis"}),
+    ("waterfall", "waterfall", {"waterfall_auto_rotate": False}),
+    ("waterfall-flat-axes", "waterfall", {"waterfall_auto_rotate": False, "waterfall_height_scale": 0.0,
+                                          "waterfall_show_axes": True, "waterfall_palette": "fire"}),
+    ("waterfall-tall-rotate", "waterfall", {"waterfall_auto_rotate": True, "waterfall_height_scale": 1.5,
+                                            "waterfall_textured": False, "waterfall_show_axes": True}),
 ]
+# GLSPIKE_CASES=waterfall,bars runs only the cases whose names start with those.
+if os.environ.get("GLSPIKE_CASES"):
+    wanted = os.environ["GLSPIKE_CASES"].split(",")
+    CASES = [c for c in CASES if any(c[0].startswith(w) for w in wanted)]
 
 def open_case(win, kind, settings, renderer):
     mini_gl._renderer_choice = renderer
@@ -143,7 +152,7 @@ def run():
         # cairo, gl, gl, cairo: drift in the machine's load cancels out.
         for round_index, renderer in enumerate(("cairo", "gl", "gl", "cairo")):
             aux = open_case(win, kind, settings, renderer)
-            pump(win, 11 if kind == "spectrogram" else 2)
+            pump(win, {"spectrogram": 11, "waterfall": 4}.get(kind, 2))
             using_gl = aux.gl_canvas is not None
             if using_gl and not getattr(run, "renderer_logged", False):
                 import ctypes

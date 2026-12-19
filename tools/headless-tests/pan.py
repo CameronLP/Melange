@@ -42,17 +42,19 @@ def run(win):
         if node: win.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, win.get_width(), win.get_height())).save_to_png(f"{OUT}/off.png")
         win.lookup_action("main-visualizer").change_state(GLib.Variant("b", True))
         # 3D pan
-        t = A.AuxVisualizerWindow(win, "terrain"); t.background_mode = "transparent"
-        for _ in range(8): t.push_audio(sig(), sig()); t.last_terrain_frame_time = 0
+        t = A.AuxVisualizerWindow(win, "waterfall"); t.background_mode = "transparent"
+        for _ in range(8): t.push_audio(sig(), sig()); t.last_waterfall_frame_time = 0
+        # Waterfall draws from its second row on.
+        for _ in range(2): t.update_waterfall_rows(); t.last_waterfall_frame_time = 0
         c0 = centroid(t)
         t.on_key_pressed(None, Gdk.KEY_Right, 0, Gdk.ModifierType.SHIFT_MASK)
         t.on_key_pressed(None, Gdk.KEY_Right, 0, Gdk.ModifierType.SHIFT_MASK)
-        t.terrain_dirty = True; c1 = centroid(t)
-        check("Shift+→ moves the scene right (not rotate)", c1[0] > c0[0] + 20 and abs(t.terrain_azimuth - math.radians(35)) < 1e-9, f"x {c0[0]:.0f} -> {c1[0]:.0f}")
-        az = t.terrain_azimuth; t.on_key_pressed(None, Gdk.KEY_Right, 0, 0)
-        check("plain → still rotates", t.terrain_azimuth != az)
+        t.waterfall_dirty = True; c1 = centroid(t)
+        check("Shift+→ moves the scene right (not rotate)", c1[0] > c0[0] + 20 and abs(t.waterfall_azimuth - math.radians(35)) < 1e-9, f"x {c0[0]:.0f} -> {c1[0]:.0f}")
+        az = t.waterfall_azimuth; t.on_key_pressed(None, Gdk.KEY_Right, 0, 0)
+        check("plain → still rotates", t.waterfall_azimuth != az)
         t.set_view_pan(0.2, -0.1); t.center_view()
-        check("Center View recentres, keeps angle", t.view_pan() == (0.0, 0.0) and t.terrain_azimuth != math.radians(35))
+        check("Center View recentres, keeps angle", t.view_pan() == (0.0, 0.0) and t.waterfall_azimuth != math.radians(35))
         t.set_view_pan(0.3, 0.3); t.reset_view()
         check("Reset View also recentres", t.view_pan() == (0.0, 0.0))
         t.on_context_menu_pressed(None, 1, 20, 20)

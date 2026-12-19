@@ -813,6 +813,10 @@
       narrower, more immediate ask (hide/disable specifically the 3D
       ones from the menu in the meantime) rather than waiting on a
       real perf fix.
+      - 2026-12-19: being handled by docs/mini-viz-gl-rewrite.md
+        instead. Terrain is merged into Waterfall, Waterfall draws
+        with GL (about 4% of a core, down from about 9%), and Pipes is
+        due for removal.
 - [ ] FPS counter overlay for visualizers, toggleable - requested, not
       designed. "Including the mini ones" implies both the main
       window and every aux_window.py kind - unclear yet whether this

@@ -82,7 +82,6 @@ AUX_WINDOW_ACTIONS = {
     "vectorscope": "show-vectorscope",
     "spectrum": "show-spectrum",
     "spectrogram": "show-spectrogram",
-    "terrain": "show-terrain",
     "waterfall": "show-waterfall",
     "dvd": "show-dvd-bounce",
     "pipes": "show-pipes",
@@ -2908,7 +2907,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         # Per-channel floats only when an open window reads them (meters,
         # scopes, DVD, Pipes, or any window with its own gain); Spectrum,
-        # Spectrogram, Terrain and Waterfall use only the mono mix.
+        # Spectrogram and Waterfall use only the mono mix.
         if any(w.kind not in MONO_ONLY_AUX_KINDS or w.gain != 1.0 for w in windows):
             left = [s * (1 / 32768.0) for s in even]
             right = [s * (1 / 32768.0) for s in odd]
@@ -5051,7 +5050,6 @@ class MelangeWindow(Adw.ApplicationWindow):
         ("Spectrum", (
             ("Spectrum", "show-spectrum"),
             ("Spectrogram", "show-spectrogram"),
-            ("3D Terrain Spectrogram", "show-terrain"),
             ("3D Waterfall", "show-waterfall"),
         )),
         ("Fun", (

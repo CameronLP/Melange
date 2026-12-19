@@ -97,6 +97,8 @@ viewport and a fade, not an offscreen group.
 - [x] Plan (this doc)
 - [x] Phase 1 spike: Spectrum + Spectrogram on GL, measured (below)
 - [x] Cut the fixed per-frame floor (see Spike results) before phase 2
+- [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
+- [ ] Phase 2: Oscilloscope, X-Y, Vector Scope, VU, Peak, DVD
 
 ## Spike results (2026-12-19)
 
@@ -167,3 +169,36 @@ whole GL frame including the FFT 1.45%; the rest is GTK's frame work.
 Regression runs (headless): drawfuzz 51/51, vstest 3/3, colors 19/19,
 rev2 126/126. `peak.py` and `osc.py` fail identically on main (stale
 row names, `KeyError: 'Scale'` / `'Line Width'`), not from this change.
+
+## Waterfall on GL, Terrain merged (2026-12-19)
+
+- `WaterfallRenderer` in `src/mini_gl.py`: the (rows − 1) × (bins − 1)
+  grid of quads is generated from `gl_VertexID`, with no vertex buffers.
+  Heights come from a rows × bins R32F texture that is re-uploaded only
+  when a row arrives. The vertex shader projects with the same oblique
+  camera as `project_3d_point`, and a depth buffer replaces the
+  per-quad back-to-front sort. Each cell has one flat colour from the
+  palette LUT. Textured draws the 1 px dark cell outline in the
+  fragment shader. Waterfall has no Mirror Reflection, so it draws its
+  own geometry instead of the full-window pass.
+- The axes are still drawn by Cairo in the layer above. While the view
+  turns (auto-rotate), the GL side asks for that layer to be redrawn
+  outside its own render.
+- Terrain is gone as a kind: its menu entry, action, settings page and
+  drawing code are removed. `saved_kind_settings("waterfall")` falls
+  back to the saved `terrain` section, with `terrain_*` renamed to
+  `waterfall_*`, until Waterfall has saved settings of its own. The old
+  section is dropped the first time Waterfall saves.
+
+Measured as before (one 520×360 window, Iris Xe, main visualizer off):
+
+| Case | Cairo | GL |
+|---|---|---|
+| Waterfall, defaults | 8.7% | 3.8% |
+| Flat, axes, Fire | 9.0% | 4.1% |
+| Tall (1.5), auto-rotate, axes | 9.1% | 5.6% |
+
+In the auto-rotate case, the extra cost on GL is the axes layer, which
+is redrawn on every frame while the view turns. Screenshots match the
+Cairo version: the differences are the moment the audio was sampled
+and the angle under auto-rotate.
