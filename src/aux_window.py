@@ -2372,6 +2372,19 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     self.waterfall_azimuth, self.waterfall_elevation,
                     z_length=self.waterfall_height_scale, z_label="Level"
                 )
+        elif self.kind == "xy":
+            if self.show_labels:
+                if self.maintain_aspect_ratio:
+                    side = min(width, height)
+                    cr.translate((width - side) / 2, (height - side) / 2)
+                    width = height = side
+                cx, cy = width / 2, height / 2
+                if self.xy_goniometer:
+                    self.draw_text_label(cr, width - 34, cy + 4, "Side")
+                    self.draw_text_label(cr, cx - 10, 14, "Mid")
+                else:
+                    self.draw_text_label(cr, width - 16, cy + 4, "L")
+                    self.draw_text_label(cr, cx - 4, 14, "R")
         elif self.kind == "oscilloscope":
             if self.show_labels:
                 margin = 10
