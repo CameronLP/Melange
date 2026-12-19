@@ -99,6 +99,7 @@ viewport and a fade, not an offscreen group.
 - [x] Cut the fixed per-frame floor (see Spike results) before phase 2
 - [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
 - [x] Phase 2: Oscilloscope on GL (below)
+- [x] Silence gate: mini visualizers hold their last frame after 3 s of digital silence (peak ≤ 4/32767); Preferences › Mini Visualizers › Keep Drawing During Silence turns it off
 - [ ] Phase 2: X-Y, Vector Scope, VU, Peak, DVD
 
 ## Spike results (2026-12-19)
