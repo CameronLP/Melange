@@ -12,9 +12,10 @@ from melange.main import MelangeApplication
 from melange import aux_window as A
 errors=[]; sys.excepthook=lambda t,v,tb: errors.append("".join(traceback.format_exception(t,v,tb)))
 draws=collections.Counter()
-od=A.AuxVisualizerWindow.on_draw
-def on_draw(self,*a): draws[self.kind]+=1; return od(self,*a)
-A.AuxVisualizerWindow.on_draw=on_draw
+# Counts audio reaching each window (each push is a frame, GL or Cairo).
+op=A.AuxVisualizerWindow.push_audio
+def push_audio(self,*a,**k): draws[self.kind]+=1; return op(self,*a,**k)
+A.AuxVisualizerWindow.push_audio=push_audio
 app = MelangeApplication(); app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
 CH=1878
 def chunk(loud, i):
@@ -43,14 +44,14 @@ def go(win):
             return True
         GLib.timeout_add(43, tick)
     def first(rates):
-        print("switch off, spectrum draws/s:", {k: round(v,1) for k,v in rates.items()}, flush=True)
+        print("switch off, spectrum frames/s:", {k: round(v,1) for k,v in rates.items()}, flush=True)
         check("draws with sound", rates["sound"] > 10)
         check("still draws in the first 3 s of silence", rates["silence 0-3s"] > 10)
         check("holds the last frame after 3 s of silence", rates["silence 3s+"] < 1)
         check("comes back with sound", rates["sound again"] > 10)
         run_plan(True, second)
     def second(rates):
-        print("switch on, spectrum draws/s:", {k: round(v,1) for k,v in rates.items()}, flush=True)
+        print("switch on, spectrum frames/s:", {k: round(v,1) for k,v in rates.items()}, flush=True)
         check("Keep Drawing During Silence keeps drawing", rates["silence 3s+"] > 10)
         win.save_settings() if hasattr(win, "save_settings") else win.schedule_settings_save()
         GLib.timeout_add(1500, finish)

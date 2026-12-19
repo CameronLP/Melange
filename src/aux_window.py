@@ -2037,7 +2037,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
     def gl_failed(self):
         """GL couldn't start: draw with Cairo instead, as before."""
 
-        if self.gl_canvas is not None:
+        if getattr(self, "gl_canvas", None) is not None:
             self.gl_canvas.set_visible(False)
             self.gl_canvas = None
             self.drawing_area.queue_draw()
@@ -2118,14 +2118,19 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def _redraw_axes(self):
 
-        self.drawing_area.queue_draw()
+        # The window may have closed (and been cleared) since.
+        area = getattr(self, "drawing_area", None)
+        if area is not None:
+            area.queue_draw()
         return False
 
     def _refresh_gl_canvas(self):
 
         self._gl_refresh_pending = False
-        if self.gl_canvas is not None:
-            self.gl_canvas.queue_render()
+        # The window may have closed (and been cleared) since.
+        canvas = getattr(self, "gl_canvas", None)
+        if canvas is not None:
+            canvas.queue_render()
         return False
 
 
