@@ -2372,6 +2372,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     self.waterfall_azimuth, self.waterfall_elevation,
                     z_length=self.waterfall_height_scale, z_label="Level"
                 )
+        elif self.kind == "oscilloscope":
+            if self.show_labels:
+                margin = 10
+                cell_height = (height - margin * 3) / 2
+                self.draw_text_label(cr, margin + 4, margin + cell_height - 4, "L")
+                self.draw_text_label(cr, margin + 4, margin * 2 + cell_height * 2 - 4, "R")
         elif self.show_labels:
             label_height = height * 0.7 if self.mirror_reflection else height
             self.draw_frequency_labels(cr, width, label_height)

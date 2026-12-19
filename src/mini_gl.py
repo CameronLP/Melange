@@ -150,7 +150,7 @@ def _load_gl():
 
 
 # Kinds with a GL renderer so far (phase 1 of the plan).
-GL_KINDS = ("spectrum", "spectrogram", "waterfall")
+GL_KINDS = ("spectrum", "spectrogram", "waterfall", "oscilloscope")
 
 _renderer_choice = None
 
@@ -950,10 +950,208 @@ class WaterfallRenderer(_Renderer):
         self.rows.delete()
 
 
+# Oscilloscope: two panels (a faint fill and a centre line) drawn by
+# one full-window pass, then the traces: one quad per pair of
+# neighbouring samples, built in the vertex shader from a samples
+# texture. The fragment shader antialiases by distance to the segment,
+# which also rounds the joins.
+SCOPE_PANELS_SHADER = """
+uniform vec4 u_cell0;       // x, y, w, h of the L panel
+uniform vec4 u_cell1;
+uniform vec4 u_axis;        // centre-line colour, straight alpha
+
+vec4 panel(vec2 p, vec4 cell) {
+    float fill = box(p, cell.xy, cell.xy + cell.zw) * 0.06;
+    float cy = cell.y + cell.w * 0.5;
+    float axis = box(p, vec2(cell.x, cy - 1.0), vec2(cell.x + cell.z, cy + 1.0)) * u_axis.a;
+    return over(vec4(u_axis.rgb * axis, axis), vec4(vec3(fill), fill));
+}
+
+vec4 content(vec2 p) {
+    return over(panel(p, u_cell1), panel(p, u_cell0));
+}
+"""
+
+SCOPE_TRACE_VERTEX = """
+uniform sampler2D u_samples;  // R32F, columns x 2 (row 0 L, row 1 R)
+uniform int u_count;          // samples per trace
+uniform vec2 u_size;
+uniform vec4 u_cell0;
+uniform vec4 u_cell1;
+uniform float u_half_width;   // logical px
+uniform float u_scale;
+uniform int u_color_mode;     // 0 solid, 1 along the trace, 2 by amplitude
+flat out vec2 v_a;
+flat out vec2 v_b;
+flat out float v_level;
+out vec2 v_p;
+
+const float STEPS = 64.0;     // RAINBOW_RUN_STEPS
+
+vec2 point(vec4 cell, int i, float s) {
+    return vec2(cell.x + float(i) / float(u_count - 1) * cell.z,
+                cell.y + cell.w * 0.5 - s * (cell.w * 0.45));
+}
+
+void main() {
+    int segments = u_count - 1;
+    int id = gl_VertexID / 6;
+    int corner = gl_VertexID - id * 6;
+    int row = id / segments;
+    int i = id - row * segments + 1;          // the segment (i - 1, i)
+    vec4 cell = row == 0 ? u_cell0 : u_cell1;
+    float s0 = texelFetch(u_samples, ivec2(i - 1, row), 0).r;
+    float s1 = texelFetch(u_samples, ivec2(i, row), 0).r;
+    v_a = point(cell, i - 1, s0);
+    v_b = point(cell, i, s1);
+
+    // As the Cairo version: a segment takes the colour of its end point.
+    if (u_color_mode == 1) {
+        v_level = float(i * int(STEPS) / max(1, segments)) / STEPS;
+    } else {
+        v_level = min(STEPS, floor(min(abs(s1), 1.0) * STEPS)) / STEPS;
+    }
+
+    float r = u_half_width + 1.0 / u_scale;
+    vec2 d = v_b - v_a;
+    float len = length(d);
+    vec2 t = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+    vec2 n = vec2(-t.y, t.x);
+    vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+                              vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+    vec2 c = corners[corner];
+    vec2 p = (c.x < 0.0 ? v_a - t * r : v_b + t * r) + n * (c.y * r);
+    v_p = p;
+    gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
+}
+"""
+
+SCOPE_TRACE_SHADER = """
+uniform sampler2D u_lut;
+uniform int u_color_mode;
+uniform vec3 u_color;
+uniform float u_half_width;
+uniform float u_scale;
+flat in vec2 v_a;
+flat in vec2 v_b;
+flat in float v_level;
+in vec2 v_p;
+out vec4 frag;
+
+void main() {
+    vec2 ab = v_b - v_a;
+    float h = clamp(dot(v_p - v_a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    float dist = length(v_p - v_a - ab * h);
+    float coverage = clamp((u_half_width - dist) * u_scale + 0.5, 0.0, 1.0);
+    if (coverage <= 0.0) discard;
+    vec3 c = u_color;
+    if (u_color_mode != 0) {
+        int i = int(clamp(v_level, 0.0, 1.0) * 255.0 + 0.5);
+        c = texelFetch(u_lut, ivec2(i, 0), 0).rgb;
+    }
+    frag = vec4(c * coverage, coverage);
+}
+"""
+
+
+class OscilloscopeRenderer(_Renderer):
+
+    COLUMNS = 2048          # the Time Base maximum
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, SCOPE_TRACE_SHADER, vertex=SCOPE_TRACE_VERTEX, common="")
+        self.panels = _Program(gl, use_es, SCOPE_PANELS_SHADER)
+        self.samples = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+        self.samples.upload(self.COLUMNS, 2, _floats([], self.COLUMNS * 2))
+        self.count = 0
+        self.cells = None
+
+    def trace(self, win, samples):
+        """The samples the Cairo version would plot: Time Base of them,
+        from the trigger point when Trigger is on."""
+
+        n = len(samples)
+        count = min(win.scope_time_base, n, self.COLUMNS)
+        if count < 2:
+            return []
+        start = win.find_scope_trigger_index(samples, count) if win.scope_trigger else n - count
+        return samples[start:start + count]
+
+    def prepare(self, win, width, height):
+
+        left = self.trace(win, list(win.scope_left))
+        right = self.trace(win, list(win.scope_right))
+        count = min(len(left), len(right))
+        if count >= 2:
+            self.samples.upload_region(0, 0, count, 1, _floats(left[:count], count))
+            self.samples.upload_region(0, 1, count, 1, _floats(right[:count], count))
+        self.count = count
+
+        solid = win.color_mode in ("solid", "classic")
+        mode = 0 if solid else (2 if win.scope_gradient_direction == "vertical" else 1)
+        if not solid:
+            key = ("scope", win.color_mode, win.reverse_colors, win.color_signature, _main_version())
+            if key != self.lut_key:
+                self.upload_lut(key, [[win.mode_color(i / 255) for i in range(256)]])
+
+        margin = 10
+        cell_h = (height - margin * 3) / 2
+        cell0 = (margin, margin, width - margin * 2, cell_h)
+        cell1 = (margin, margin * 2 + cell_h, width - margin * 2, cell_h)
+        self.cells = (cell0, cell1)
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.samples.bind(1)
+        p.set_int("u_samples", 1)
+        p.set_int("u_count", count)
+        p.set("u_size", width, height)
+        p.set("u_cell0", *cell0)
+        p.set("u_cell1", *cell1)
+        p.set("u_half_width", win.scope_line_width / 2)
+        p.set_int("u_color_mode", mode)
+        p.set("u_color", win.color.red, win.color.green, win.color.blue)
+        self.axis = win.canvas_foreground_rgba(0.15)
+
+    def draw(self, canvas, width, height, scale):
+
+        gl = self.gl
+        gl.glEnable(GL_BLEND)
+        gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+
+        panels = self.panels
+        gl.glUseProgram(panels.id)
+        panels.set("u_size", width, height)
+        panels.set("u_scale", scale)
+        panels.set("u_content_h", height)
+        panels.set_int("u_reflect", 0)
+        panels.set_int("u_lut", 0)
+        panels.set("u_cell0", *self.cells[0])
+        panels.set("u_cell1", *self.cells[1])
+        panels.set("u_axis", *self.axis)
+        gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+        if self.count >= 2:
+            p = self.program
+            gl.glUseProgram(p.id)
+            p.set("u_scale", scale)
+            gl.glDrawArrays(GL_TRIANGLES, 0, 2 * (self.count - 1) * 6)
+
+        gl.glDisable(GL_BLEND)
+
+    def delete(self):
+
+        super().delete()
+        self.panels.delete()
+        self.samples.delete()
+
+
 RENDERERS = {
     "spectrum": SpectrumRenderer,
     "spectrogram": SpectrogramRenderer,
     "waterfall": WaterfallRenderer,
+    "oscilloscope": OscilloscopeRenderer,
 }
 
 
