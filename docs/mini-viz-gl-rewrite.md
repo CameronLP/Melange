@@ -99,6 +99,7 @@ viewport and a fade, not an offscreen group.
 - [x] Cut the fixed per-frame floor (see Spike results) before phase 2
 - [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
 - [x] Phase 2: Oscilloscope on GL (below)
+- [x] Pipes removed
 - [ ] Phase 2: X-Y, Vector Scope, VU, Peak, DVD
 
 ## Spike results (2026-12-19)
