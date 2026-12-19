@@ -26,6 +26,7 @@ problems worked around below.
 """
 
 import array
+import math
 import ctypes
 import locale
 import os
@@ -367,6 +368,50 @@ def preset_folders(preset):
         return ()
 
 
+BASS_FFT_SIZE = 512
+BASS_MAX_HZ = 250
+_bass_fft = None
+
+
+def _bass_level(samples):
+    """Summed FFT magnitudes below BASS_MAX_HZ of the newest
+    BASS_FFT_SIZE frames (S16 stereo, mixed to mono), or None if
+    libgstfft isn't there or there aren't enough samples."""
+
+    global _bass_fft
+
+    if _bass_fft is None:
+        try:
+            lib = ctypes.CDLL("libgstfft-1.0.so.0")
+            lib.gst_fft_f32_new.restype = ctypes.c_void_p
+            lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
+            lib.gst_fft_f32_fft.restype = None
+            lib.gst_fft_f32_fft.argtypes = [ctypes.c_void_p] * 3
+            handle = lib.gst_fft_f32_new(BASS_FFT_SIZE, False)
+            if not handle:
+                raise OSError("gst_fft_f32_new failed")
+            _bass_fft = (
+                lib.gst_fft_f32_fft, handle,
+                (ctypes.c_float * BASS_FFT_SIZE)(),
+                (ctypes.c_float * (BASS_FFT_SIZE + 2))(),
+            )
+        except (OSError, AttributeError) as error:
+            print("Reactivity: libgstfft unavailable:", error)
+            _bass_fft = False
+
+    if not _bass_fft or len(samples) < BASS_FFT_SIZE * 2:
+        return None
+
+    run, handle, time_data, freq_data = _bass_fft
+    tail = samples[-BASS_FFT_SIZE * 2:]
+    time_data[:] = [(l + r) * 0.5 for l, r in zip(tail[0::2], tail[1::2])]
+    run(handle, time_data, freq_data)
+
+    top = int(BASS_MAX_HZ * BASS_FFT_SIZE / 44100) + 1
+    pairs = freq_data[2:2 + top * 2]
+    return sum(map(math.hypot, pairs[0::2], pairs[1::2]))
+
+
 class ProjectMView(Gtk.GLArea):
     """Renders presets it's told to load - navigation, history, the
     queue and cycling live in preset_manager.PresetManager."""
@@ -393,6 +438,15 @@ class ProjectMView(Gtk.GLArea):
         # Settings (Preferences > Audio / Playback / Rendering); applied
         # when the projectM instance exists, see apply_settings.
         self.sensitivity = 1.0
+        # Reactivity: 1.0 = as captured. Above 1 each frame's audio is
+        # pushed further from the recent average loudness (louder when
+        # louder, quieter when quieter), so presets' bass/mid/treb -
+        # which projectM measures against a long-term average - swing
+        # more. projectm_set_beat_sensitivity would be the obvious
+        # knob, but libprojectM 4.1 stores it and never reads it.
+        self.reactivity = 1.0
+        self.loudness_average = 0.0
+        self.reactivity_tail = array.array("h")
         self.mesh_size = (48, 36)
         self.frame_rate_cap = 60         # 0 = every frame the display shows
         self.render_scale = 1.0
@@ -1100,6 +1154,10 @@ class ProjectMView(Gtk.GLArea):
 
         self.sensitivity = max(0.0, float(gain))
 
+    def set_reactivity(self, reactivity):
+
+        self.reactivity = min(3.0, max(0.25, float(reactivity)))
+
     def set_mesh_size(self, width):
 
         # Same 4:3 shape the Mesh Size setting always used.
@@ -1145,18 +1203,57 @@ class ProjectMView(Gtk.GLArea):
             GLib.idle_add(lambda: (self.on_beat(), False)[1])
 
     def scaled_audio(self, data):
+        """data with Sensitivity and Reactivity applied (S16 stereo)."""
 
-        # Sensitivity: scale the S16 samples before projectM sees them.
-        if self.sensitivity == 1.0:
+        if self.sensitivity == 1.0 and self.reactivity == 1.0:
             return data
 
         samples = array.array("h")
         samples.frombytes(data[:len(data) - len(data) % 2])
-        gain = self.sensitivity
+        if not samples:
+            return data
 
-        return array.array("h", (
-            max(-32768, min(32767, int(sample * gain))) for sample in samples
-        )).tobytes()
+        gain = self.sensitivity * self.reactivity_gain(samples)
+        if gain == 1.0:
+            return samples.tobytes()
+
+        if max(samples) * gain > 32767 or min(samples) * gain < -32768:
+            scaled = (max(-32768, min(32767, int(s * gain))) for s in samples)
+        else:
+            scaled = map(int, map(gain.__mul__, samples))
+
+        return array.array("h", scaled).tobytes()
+
+    def reactivity_gain(self, samples):
+        """Gain for this frame's audio: (bass level / its ~4 s average)
+        to the power (reactivity - 1), so 1.0 changes nothing.
+
+        The level is measured the way projectM measures bass - the
+        summed FFT magnitudes below ~250 Hz of the newest samples - so
+        presets' bass ends up near (bass / average) ^ reactivity. (A
+        whole-mix loudness barely moves on mastered music, which made
+        an earlier version all but inaudible to presets.)"""
+
+        # The newest BASS_FFT_SIZE frames, even when a frame's chunk is
+        # shorter (high refresh rates).
+        tail = self.reactivity_tail + samples
+        self.reactivity_tail = tail[-BASS_FFT_SIZE * 2:]
+        level = _bass_level(self.reactivity_tail)
+        if level is None:
+            return 1.0
+
+        frames = len(samples) // 2
+        rate = 0.996 ** (frames / 735)   # ~4 s at any chunk size
+        if self.loudness_average <= 0.0:
+            self.loudness_average = level
+        else:
+            self.loudness_average = self.loudness_average * rate + level * (1.0 - rate)
+
+        if self.reactivity == 1.0 or self.loudness_average < 1.0:
+            return 1.0
+
+        ratio = level / self.loudness_average
+        return min(8.0, max(0.12, ratio ** (self.reactivity - 1.0)))
 
     # --- audio ----------------------------------------------------------
 

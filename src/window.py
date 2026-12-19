@@ -4484,6 +4484,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         audio_group = Adw.PreferencesGroup(title="Audio")
         audio_group.add(self.build_audio_source_control())
         audio_group.add(self.build_sensitivity_control())
+        audio_group.add(self.build_reactivity_control())
 
         cycling_group = Adw.PreferencesGroup(title="Changing Presets")
         cycling_group.add(self.build_cycle_interval_control())
@@ -4669,6 +4670,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         return [
             ("sensitivity", *scale_field(self.sensitivity_scale)),
+            ("reactivity", *scale_field(self.reactivity_scale)),
             ("cycle_interval", *scale_field(self.cycle_interval_scale)),
             ("cycle_jitter", *scale_field(self.cycle_jitter_scale)),
             ("blend_time", *scale_field(self.blend_time_scale)),
@@ -6768,6 +6770,24 @@ class MelangeWindow(Adw.ApplicationWindow):
             lambda value: self.projectm_view and self.projectm_view.set_sensitivity(value),
             store_as="sensitivity_scale"
         )
+
+    def build_reactivity_control(self):
+
+        def format_reactivity(value):
+            return f"{value:.2f}x"
+
+        row = self.build_slider_row(
+            "Reactivity",
+            0.5, 3.0, 0.05, 1.0,
+            format_reactivity,
+            lambda value: self.projectm_view and self.projectm_view.set_reactivity(value),
+            store_as="reactivity_scale"
+        )
+        row.set_tooltip_text(
+            "How strongly presets react to changes in the music. Higher "
+            "makes beats and loud moments stand out more; lower is calmer."
+        )
+        return row
 
 
 
