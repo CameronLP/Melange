@@ -25,6 +25,9 @@ from gi.repository import Gio, GLib
 # browsers, VLC, Rhythmbox etc. all implement this on the session bus.
 # Melange itself only ever captures raw system audio (GStreamer) and
 # has no other way to know a track's title/artist/artwork.
+# How long the Position poll waits for a player, in ms.
+POSITION_TIMEOUT_MS = 250
+
 MPRIS_PREFIX = "org.mpris.MediaPlayer2."
 MPRIS_PATH = "/org/mpris/MediaPlayer2"
 MPRIS_ROOT_IFACE = "org.mpris.MediaPlayer2"
@@ -56,6 +59,8 @@ class NowPlayingWatcher:
         self.desktop_entries = {}
         self.last_active = {}
         self.preferred_source = None
+        # Players whose proxy is still being set up (see _add_player).
+        self._pending = set()
 
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
@@ -129,61 +134,92 @@ class NowPlayingWatcher:
         elif old_owner and not new_owner:
             self._remove_player(name)
 
+    # Everything here is asynchronous: a player that has stopped
+    # answering on D-Bus (seen with Tsukimi) made the old blocking
+    # DBusProxy.new_sync calls freeze the whole window for up to
+    # D-Bus's 25 s timeout per player, at startup. Now a stuck player
+    # just never shows up, and one that answers late appears late.
     def _add_player(self, name):
 
-        if name in self.players:
+        if name in self.players or name in self._pending:
             return
 
+        self._pending.add(name)
+        Gio.DBusProxy.new(
+            self.bus, Gio.DBusProxyFlags.NONE, None,
+            name, MPRIS_PATH, MPRIS_PLAYER_IFACE, None,
+            self._on_player_proxy_ready, name
+        )
+
+    def _on_player_proxy_ready(self, source, result, name):
+
         try:
-            proxy = Gio.DBusProxy.new_sync(
-                self.bus, Gio.DBusProxyFlags.NONE, None,
-                name, MPRIS_PATH, MPRIS_PLAYER_IFACE, None
-            )
+            proxy = Gio.DBusProxy.new_finish(result)
         except GLib.Error:
+            self._pending.discard(name)
             return
+
+        # Gone (NameOwnerChanged) while the proxy was being made.
+        if name not in self._pending:
+            return
+        self._pending.discard(name)
 
         proxy.connect("g-properties-changed", self._on_properties_changed, name)
 
         self.players[name] = proxy
-        self.identities[name] = self._fetch_identity(name)
+        self.identities[name] = self._fallback_identity(name)
         self.last_active[name] = time.monotonic()
 
         self._notify_players_changed()
         self._report_active()
 
+        # The display name and icon come from the root interface.
+        Gio.DBusProxy.new(
+            self.bus, Gio.DBusProxyFlags.NONE, None,
+            name, MPRIS_PATH, MPRIS_ROOT_IFACE, None,
+            self._on_root_proxy_ready, (name, proxy)
+        )
+
     # org.mpris.MediaPlayer2.Identity (the *root* MPRIS interface, not
     # .Player) is the player's own human-readable name ("Firefox",
-    # "Feishin", ...) - every real implementation exposes it, but this
-    # still falls back to a name derived from the bus name itself
-    # (stripping the well-known prefix and any trailing
-    # ".instanceN"-style suffix some players append) so a source
-    # selector never has to show a raw/blank entry.
-    def _fetch_identity(self, name):
+    # "Feishin", ...). Until it arrives (or if it never does) the name
+    # comes from the bus name itself (see _fallback_identity), so a
+    # source selector never has to show a raw/blank entry.
+    def _on_root_proxy_ready(self, source, result, data):
+
+        name, player_proxy = data
 
         try:
-            root_proxy = Gio.DBusProxy.new_sync(
-                self.bus, Gio.DBusProxyFlags.NONE, None,
-                name, MPRIS_PATH, MPRIS_ROOT_IFACE, None
-            )
-
-            entry = root_proxy.get_cached_property("DesktopEntry")
-
-            if entry:
-                self.desktop_entries[name] = entry.get_string()
-
-            identity = root_proxy.get_cached_property("Identity")
-
-            if identity:
-                return identity.get_string()
-
+            root_proxy = Gio.DBusProxy.new_finish(result)
         except GLib.Error:
-            pass
+            return
+
+        # Removed, or replaced by a newer instance, in the meantime.
+        if self.players.get(name) is not player_proxy:
+            return
+
+        entry = root_proxy.get_cached_property("DesktopEntry")
+        if entry:
+            self.desktop_entries[name] = entry.get_string()
+
+        identity = root_proxy.get_cached_property("Identity")
+        if identity and identity.get_string():
+            self.identities[name] = identity.get_string()
+
+        self._notify_players_changed()
+        self._report_active()
+
+    # Strips the well-known prefix and any trailing ".instanceN"-style
+    # suffix some players append.
+    def _fallback_identity(self, name):
 
         short = name[len(MPRIS_PREFIX):].split(".instance")[0]
 
         return short or name
 
     def _remove_player(self, name):
+
+        self._pending.discard(name)
 
         self.desktop_entries.pop(name, None)
         self.players.pop(name, None)
@@ -316,7 +352,9 @@ class NowPlayingWatcher:
                 bus_name, MPRIS_PATH, "org.freedesktop.DBus.Properties", "Get",
                 GLib.Variant("(ss)", (MPRIS_PLAYER_IFACE, "Position")),
                 GLib.VariantType.new("(v)"),
-                Gio.DBusCallFlags.NONE, -1, None
+                # Called on a UI timer: a stuck player must not freeze
+                # the window (the default timeout is 25 s).
+                Gio.DBusCallFlags.NONE, POSITION_TIMEOUT_MS, None
             )
 
             return result.unpack()[0]
