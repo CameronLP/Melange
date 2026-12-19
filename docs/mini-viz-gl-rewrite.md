@@ -101,6 +101,7 @@ viewport and a fade, not an offscreen group.
 - [x] Phase 2: Oscilloscope on GL (below)
 - [x] Phase 2: X-Y Scope on GL (below)
 - [x] Phase 2: Vector Scope on GL (below)
+- [x] Pipes removed
 - [ ] Phase 2: VU, Peak, DVD
 
 ## Spike results (2026-12-19)

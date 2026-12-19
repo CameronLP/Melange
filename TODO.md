@@ -126,6 +126,7 @@
       of four Gdk.RGBA) — needs a list-aware color descriptor (or splitting
       into four attrs), since the current `Color` setting only sets a whole
       attribute.
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
 
 - [ ] With the main visualizer off (menu > Main Visualizer), the window
       should act like an ordinary window, since there's nothing to show:
@@ -285,6 +286,7 @@
       the main visualizer's palette (apply_effective_colors); a direct
       per-band "Main Visualizer" choice (like Peak Hold Color's) isn't
       there.
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
 - [ ] Mini visualizer transparency level slider - requested. This
       existed briefly as "Background Opacity" (commit 49f744b, removed
       in 7b586c6 along with Frosted/Glass Finish after a reported
@@ -2505,6 +2507,7 @@
       clear pipes_energy_history, which would have reset Beat
       Rotation/Beat Zoom's own detection state too since they now
       share it.
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
 - [ ] **REVERTED**: the notify::is-active-based popover-dismiss
       safeguard (see below - was meant to close the settings popover
       when the window loses focus, e.g. clicking over on a different
@@ -2556,6 +2559,7 @@
       jarring jump-cut. Gated the same way plain auto-rotate already
       is (paused during a manual drag, off entirely if Auto-Rotate
       itself is off) rather than fighting either.
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
 - [ ] Fixed a real theme bug across several kinds: axis/reference
       lines (Terrain/Waterfall's draw_3d_axes, X-Y Scope/Vector
       Scope's crosshairs, Oscilloscope's center line, the VU needle's
@@ -2712,6 +2716,7 @@
       scale calibrated for a full-scale sine) instead of/alongside
       fixed gains, which would adapt to whatever's actually playing
       rather than needing hand-tuned constants at all.
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
 - [ ] 3D Waterfall built - a new aux window kind, distinct from the
       existing 3D Terrain Spectrogram: same rows-of-FFT-magnitude-
       over-time data, same rotatable oblique camera (project_3d_point,

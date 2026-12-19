@@ -78,48 +78,6 @@ from melange.mini_visualizer_base import (
 )
 
 
-# Pipes - classic "3D Pipes"-screensaver-style aux window. A small
-# cubic grid a pipe can occupy one cell of at a time; the 6 axis-
-# aligned directions a pipe can move/turn between.
-PIPE_DIRECTIONS = [
-    (1, 0, 0), (-1, 0, 0),
-    (0, 1, 0), (0, -1, 0),
-    (0, 0, 1), (0, 0, -1),
-]
-
-PIPES_GRID_SIZE = 8
-PIPES_TICK_INTERVAL_MS = 16
-PIPES_BASE_STEP_INTERVAL = 0.12
-
-# Once this fraction of the grid's cells are filled, everything clears
-# and starts over - same periodic "reset and start fresh" behavior the
-# reference screensaver has, since a mostly-full grid leaves pipes
-# with nowhere left to grow.
-PIPES_RESET_FRACTION = 0.6
-
-# Each pipe is assigned one of these frequency bands (cycled through
-# at spawn - see reset_pipes/spawn_pipe) and moves at a speed driven
-# by that band's own live level rather than one shared broadband
-# level - so different pipes visibly react to different parts of the
-# mix. Colored to match (PIPES_BAND_COLOR_HEXES, same index), so the
-# effect is actually visible rather than just an invisible behavioral
-# difference.
-PIPES_BANDS = [(20, 250), (250, 1000), (1000, 4000), (4000, 16000)]
-PIPES_BAND_COLOR_HEXES = ["#e6394b", "#ffcc33", "#33cccc", "#cc66ff"]
-PIPES_BAND_FRAME_INTERVAL = 0.08
-
-# Real music's spectral energy rolls off heavily with frequency - a
-# 1000-4000Hz or 4000-16000Hz bin's raw magnitude sits far below a
-# 20-250Hz one's for most tracks, even though magnitude_in_band's own
-# scale (a fixed reference calibrated for a full-scale sine peak, same
-# idea as bars_from_magnitudes) is identical for every band. Without
-# compensation, three of four pipes barely ever see a high band_level
-# and read as "not reacting" - this is the actual thing "pipes don't
-# react to frequencies" was about, not a formula bug in how band_level
-# then drives speed/width/turning. Same index as PIPES_BANDS.
-PIPES_BAND_GAINS = [1.0, 1.6, 2.8, 4.5]
-PIPES_BAND_LABELS = ["Bass Color", "Low Mid Color", "High Mid Color", "Treble Color"]
-
 # Oscilloscope: how many past samples are kept in its rolling buffer
 # (push_audio appends into it) versus how many of those are actually
 # shown at once (the "time base" - user-adjustable, see below). The
@@ -297,7 +255,7 @@ def rainbow_run_level(key):
 # window.py's forward_audio_to_aux_windows - the shared mono mix/FFT is
 # only maintained while at least one of these is open with neutral
 # gain).
-SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "waterfall", "pipes")
+SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "waterfall")
 
 # Spectral kinds that read only the mono mix, never the per-channel
 # samples (self.left / self.right): with only these open, the forwarder
@@ -322,8 +280,8 @@ def random_bounce_color():
 
 
 # Every aux window is handed the very same left/right list objects per
-# audio chunk (window.py forward_audio_to_aux_windows), and VU, DVD and
-# Pipes each took the RMS of both on every draw - so the last few
+# audio chunk (window.py forward_audio_to_aux_windows), and VU and DVD
+# each took the RMS of both on every draw - so the last few
 def rms(samples):
 
     if not samples:
@@ -522,7 +480,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # windows.
         if kind == "dvd":
             self.set_default_size(480, 320)
-        elif kind in ("waterfall", "pipes"):
+        elif kind == "waterfall":
             self.set_default_size(520, 360)
         elif kind in ("xy", "vectorscope"):
             self.set_default_size(400, 400)
@@ -632,7 +590,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.color_signature = None
         self.effective_signatures = {}
 
-        # Waterfall can turn slowly on its own, like Pipes.
+        # Waterfall can turn slowly on its own.
         self.waterfall_auto_rotate = False
         self.waterfall_rotate_speed = 6.0
         self.waterfall_rotate_direction = 1
@@ -643,7 +601,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # 3D views: where the scene sits in the window (fractions of the
         # width/height; Shift+drag, Shift+arrows, Center View = 0).
         self.waterfall_pan_x = self.waterfall_pan_y = 0.0
-        self.pipes_pan_x = self.pipes_pan_y = 0.0
         self.view_panning = False
         self.pan_start = (0.0, 0.0)
 
@@ -836,14 +793,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # GestureDrag "shouldn't" claim a no-movement click in
         # principle - moving it here removes the ambiguity outright
         # rather than relying on gesture-arbitration internals.
-        # 3D Waterfall and Pipes spend their
-        # drag gesture on rotating the camera instead (see
-        # on_waterfall_drag_update/
-        # on_pipes_drag_update) - the kinds here where dragging the
-        # canvas has a more useful meaning than moving the window.
-        # Each can still be moved via its header bar, same as every
-        # window's native CSD behavior; it just doesn't get the drag-
-        # from-anywhere convenience every other aux window kind has.
+        # 3D Waterfall spends its drag gesture on rotating the camera
+        # instead (see on_waterfall_drag_update) - the kind here where
+        # dragging the canvas has a more useful meaning than moving the
+        # window. It can still be moved via its header bar, same as
+        # every window's native CSD behavior; it just doesn't get the
+        # drag-from-anywhere convenience every other aux window kind
+        # has.
         if kind == "waterfall":
 
             rotate_gesture = Gtk.GestureDrag()
@@ -857,21 +813,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 Gtk.EventControllerScrollFlags.VERTICAL
             )
             zoom_scroll.connect("scroll", self.on_waterfall_scroll)
-            self.drawing_area.add_controller(zoom_scroll)
-
-        elif kind == "pipes":
-
-            rotate_gesture = Gtk.GestureDrag()
-            rotate_gesture.set_button(Gdk.BUTTON_PRIMARY)
-            rotate_gesture.connect("drag-begin", self.on_pipes_drag_begin)
-            rotate_gesture.connect("drag-update", self.on_pipes_drag_update)
-            rotate_gesture.connect("drag-end", self.on_pipes_drag_end)
-            self.drawing_area.add_controller(rotate_gesture)
-
-            zoom_scroll = Gtk.EventControllerScroll.new(
-                Gtk.EventControllerScrollFlags.VERTICAL
-            )
-            zoom_scroll.connect("scroll", self.on_pipes_scroll)
             self.drawing_area.add_controller(zoom_scroll)
 
         else:
@@ -1036,110 +977,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.waterfall_zoom = 1.0
         self.waterfall_show_axes = False
 
-        # Pipes - pipes_occupied tracks every grid cell any pipe has
-        # ever passed through since the last reset (collision check
-        # for new moves); pipes_segments is every laid segment, drawn
-        # every frame until reset_pipes clears it - segments from dead
-        # pipes are deliberately left in place rather than removed,
-        # same as the reference screensaver's grid staying filled
-        # until a full reset. pipes_active holds the pipes still
-        # growing right now. Populated by reset_pipes() once
-        # everything else below is set up (needs pipes_max_pipes to
-        # know how many to spawn).
-        self.pipes_azimuth = math.radians(35)
-        self.pipes_elevation = math.radians(28)
-        self.pipes_rotate_start = (self.pipes_azimuth, self.pipes_elevation)
-        self.pipes_zoom = 1.0
-        self.pipes_show_grid = False
-        self.pipes_max_pipes = 4
-        self.pipes_speed_scale = 1.0
-        self.pipes_reactivity = 1.0
-        self.pipes_occupied = set()
-        self.pipes_segments = []
-        self.pipes_active = []
-        self.pipes_timer = None
-        self.pipes_next_band = 0
-
-        # Settings-adjustable per-band colors - spawn_pipe reads these
-        # (not PIPES_BAND_COLOR_HEXES directly), so changing one only
-        # affects pipes spawned from then on, same as every other
-        # per-pipe property (speed, etc.) already only applies going
-        # forward rather than retroactively.
-        self.pipes_band_colors = []
-        for hex_color in PIPES_BAND_COLOR_HEXES:
-            color = Gdk.RGBA()
-            color.parse(hex_color)
-            self.pipes_band_colors.append(color)
-
-        # Each active pipe's step_timer (see spawn_pipe) is its own
-        # accumulator now, not a single shared one - that's what lets
-        # different pipes actually move at different speeds. Per-band
-        # levels (see update_pipes_band_levels) are decayed the same
-        # VU-ballistics way as everything else audio-reactive in this
-        # file, one per PIPES_BANDS entry.
-        self.pipes_band_levels = [0.0] * len(PIPES_BANDS)
-        self.last_pipes_band_frame_time = 0.0
-
-        # Old batch fades out over pipes_fade_seconds instead of
-        # vanishing instantly on reset (automatic or the settings
-        # Reset button) - see reset_pipes/draw_pipes.
-        self.pipes_fade_enabled = True
-        self.pipes_fade_seconds = 1.5
-        self.pipes_fading_segments = []
-        self.pipes_fade_start_time = 0.0
-
-        # Slow ambient auto-rotation, paused while a manual rotate
-        # drag is in progress (pipes_dragging) so the two don't fight
-        # - resumes seamlessly from wherever the drag left the camera,
-        # since it just keeps incrementing pipes_azimuth from its
-        # current value rather than resetting anything.
-        self.pipes_auto_rotate = True
-        self.pipes_rotate_speed = 6.0
-        self.pipes_rotate_direction = 1
-        self.pipes_dragging = False
-
-        # Beat-triggered pipe burst - a rolling-average energy-jump
-        # detector, the same idea as DVD Bounce's own beat_pulse
-        # (dvd_tick), kept separate/self-contained here rather than
-        # shared, same reasoning as that one: no existing path
-        # forwards a single detection to more than one consumer.
-        self.pipes_beats_enabled = True
-        self.pipes_beat_sensitivity = 1.4
-        self.pipes_beat_cooldown = 0.0
-        self.pipes_energy_history = deque(maxlen=60)
-
-        # Decaying extra rotation velocity applied on top of
-        # pipes_rotate_speed/pipes_elevation on a detected beat (see
-        # pipes_tick) - "x and y rotation" reacting to beats too, on
-        # request, not just the pipes themselves. Independently
-        # toggleable from the pipe-spawn burst (pipes_beats_enabled)
-        # via its own switch.
-        self.pipes_beat_rotation_enabled = True
-        self.pipes_beat_spin_boost = 0.0
-        self.pipes_beat_tilt_velocity = 0.0
-
-        # Same idea, a brief zoom punch-in on a detected beat, added
-        # on top of the user's own Zoom setting (draw_pipes) rather
-        # than overwriting it - also independently toggleable.
-        self.pipes_beat_zoom_enabled = True
-        self.pipes_beat_zoom_boost = 0.0
-
-        # Each pipe's tube width pulses with its own band's live level
-        # (draw_pipes) when this is on - a second, more continuous
-        # reinforcement of the per-band reactivity on top of speed.
-        self.pipes_pulse_width = True
-        self.pipes_pulse_color = True
-
-        # A cheap pseudo-3D "glossy tube" trick, not real lighting -
-        # Cairo has no shading/lighting model to actually compute this
-        # from. A thin, semi-transparent light stroke offset to one
-        # side of each segment's main colored line (draw_pipes),
-        # mimicking a specular highlight running along the top of a
-        # cylinder, the same technique commonly used for "tube-style"
-        # chart lines generally.
-        self.pipes_tube_shading = True
-        self.pipes_base_width = 6.0
-
         # Oscilloscope-only rolling buffers (see push_audio/
         # draw_oscilloscope) - unlike self.left/self.right (replaced
         # wholesale every push_audio, "what's playing right now"),
@@ -1181,11 +1018,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 self.tick_interval_ms(), self.dvd_tick
             )
 
-        if self.kind == "pipes":
-            self.reset_pipes()
-            self.pipes_timer = GLib.timeout_add(
-                self.tick_interval_ms(), self.pipes_tick
-            )
 
         # Built here, not up near settings_button's own construction -
         # see the comment there for why (every kind's state needs to
@@ -1305,10 +1137,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if self.dvd_timer:
             GLib.source_remove(self.dvd_timer)
             self.dvd_timer = GLib.timeout_add(self.tick_interval_ms(), self.dvd_tick)
-
-        if self.pipes_timer:
-            GLib.source_remove(self.pipes_timer)
-            self.pipes_timer = GLib.timeout_add(self.tick_interval_ms(), self.pipes_tick)
 
     def background_changed(self):
 
@@ -1855,109 +1683,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.dvd_beat_sensitivity = scale.get_value()
 
-    def on_pipes_max_pipes_changed(self, spin):
-
-        self.pipes_max_pipes = int(spin.get_value())
-
-    def on_pipes_base_width_changed(self, scale):
-
-        self.pipes_base_width = scale.get_value()
-
-    def on_pipes_band_color_changed(self, button, band_index):
-
-        self.pipes_band_colors[band_index] = button.get_rgba()
-
-        # Only pipes spawned after this point pick up the new color -
-        # already-laid segments/currently-active pipes keep whatever
-        # color they were given at spawn, same as every other per-pipe
-        # property.
-
-    def on_pipes_speed_changed(self, scale):
-
-        self.pipes_speed_scale = scale.get_value()
-
-    def on_pipes_reactivity_changed(self, scale):
-
-        self.pipes_reactivity = scale.get_value()
-
-    def on_pipes_reset_clicked(self, button):
-
-        self.reset_pipes()
-        self.drawing_area.queue_draw()
-
-    def on_pipes_reset_view_clicked(self, button):
-
-        self.reset_view()
-
-    def on_pipes_scroll(self, controller, dx, dy):
-
-        # Proportional steps feel even at any zoom level.
-        self.zoom_view(1.1 ** -dy)
-
-        return True
-
-    def on_pipes_show_grid_changed(self, switch, param):
-
-        self.pipes_show_grid = switch.get_active()
-        self.drawing_area.queue_draw()
-
-    def on_pipes_fade_enabled_changed(self, switch, param):
-
-        self.pipes_fade_enabled = switch.get_active()
-
-    def on_pipes_fade_seconds_changed(self, scale):
-
-        self.pipes_fade_seconds = scale.get_value()
-
-    def on_pipes_auto_rotate_changed(self, switch, param):
-
-        self.pipes_auto_rotate = switch.get_active()
-
-    def on_pipes_rotate_speed_changed(self, scale):
-
-        self.pipes_rotate_speed = scale.get_value()
-
-    def on_pipes_beats_enabled_changed(self, switch, param):
-
-        # Doesn't touch pipes_energy_history - beat detection itself
-        # now always runs regardless of this switch (pipes_tick), so
-        # Beat Rotation/Beat Zoom's own detection wouldn't be affected
-        # anyway, and clearing it here would only needlessly reset
-        # their state too.
-        self.pipes_beats_enabled = switch.get_active()
-
-    def on_pipes_beat_rotation_enabled_changed(self, switch, param):
-
-        self.pipes_beat_rotation_enabled = switch.get_active()
-
-        if not self.pipes_beat_rotation_enabled:
-            self.pipes_beat_spin_boost = 0.0
-            self.pipes_beat_tilt_velocity = 0.0
-
-    def on_pipes_beat_zoom_enabled_changed(self, switch, param):
-
-        self.pipes_beat_zoom_enabled = switch.get_active()
-
-        if not self.pipes_beat_zoom_enabled:
-            self.pipes_beat_zoom_boost = 0.0
-
-    def on_pipes_pulse_width_changed(self, switch, param):
-
-        self.pipes_pulse_width = switch.get_active()
-
-    def on_pipes_pulse_color_changed(self, switch, param):
-
-        self.pipes_pulse_color = switch.get_active()
-
-    def on_pipes_tube_shading_changed(self, switch, param):
-
-        self.pipes_tube_shading = switch.get_active()
-
-    def on_pipes_zoom_changed(self, scale):
-
-        self.pipes_zoom = scale.get_value()
-        self.drawing_area.queue_draw()
-
     def on_xy_line_width_changed(self, scale):
 
         self.xy_line_width = scale.get_value()
@@ -2066,41 +1791,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         cr.translate((width - side) / 2, (height - side) / 2)
 
         return side, side
-
-    def on_pipes_drag_begin(self, gesture, start_x, start_y):
-
-        self.pipes_rotate_start = (self.pipes_azimuth, self.pipes_elevation)
-        self.pipes_dragging = True
-        self.on_view_drag_begin(gesture)
-
-    def on_pipes_drag_update(self, gesture, offset_x, offset_y):
-
-        if self.view_panning:
-            self.pan_drag(offset_x, offset_y)
-            return
-
-        start_azimuth, start_elevation = self.pipes_rotate_start
-
-        # Negated, like Waterfall's handler (on_waterfall_drag_update):
-        # reported as feeling reversed.
-        self.pipes_azimuth = start_azimuth - math.radians(offset_x * 0.3)
-
-        self.pipes_elevation = max(
-            math.radians(-10), min(
-                math.radians(85),
-                start_elevation - math.radians(offset_y * 0.3)
-            )
-        )
-
-        self.drawing_area.queue_draw()
-
-    def on_pipes_drag_end(self, gesture, offset_x, offset_y):
-
-        # Auto-rotate (pipes_tick) resumes on the very next tick,
-        # continuing from wherever this drag left pipes_azimuth - nothing
-        # else to reset here.
-        self.pipes_dragging = False
-        self.on_view_drag_end()
 
     def on_vu_style_changed(self, dropdown, param):
 
@@ -2485,14 +2175,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.color = blended(self.color)
             saved["dvd_color"] = self.dvd_color
             self.dvd_color = blended(self.dvd_color)
-
-            saved["pipes_band_colors"] = self.pipes_band_colors
-            self.pipes_band_colors = [
-                (lambda c, t: (lambda rgb: Gdk.RGBA(red=rgb[0], green=rgb[1], blue=rgb[2], alpha=1.0))(
-                    self.sync_blend((c.red, c.green, c.blue), palette_color("main", t))
-                ))(color, (i + 1) / len(self.pipes_band_colors))
-                for i, color in enumerate(self.pipes_band_colors)
-            ]
             signatures.append(("solid", round(self.color_sync, 3), MAIN_PALETTE_VERSION[0]))
 
         signature = tuple(signatures)
@@ -2541,8 +2223,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.draw_vector_scope(cr, width, height)
         elif self.kind == "waterfall":
             self.draw_waterfall(cr, width, height)
-        elif self.kind == "pipes":
-            self.draw_pipes(cr, width, height)
         else:
             self.draw_xy_scope(cr, width, height)
 
@@ -4726,12 +4406,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
     def project_3d_point(self, x, y, z, cx, cy, scale, azimuth, elevation):
 
         # A simple oblique/orthographic (not perspective-correct) 3D
-        # projection, shared by every "3D" aux window kind (Waterfall,
-        # Pipes) - each keeps its own azimuth/elevation state (drag-
-        # to-rotate, see on_waterfall_drag_update/on_pipes_drag_update)
-        # and passes it in explicitly rather than this method reading
-        # a single shared self.azimuth/elevation, since more than one
-        # such window can be open at once. Azimuth rotates around the
+        # projection, used by the "3D" aux window kind (Waterfall) -
+        # each window keeps its own azimuth/elevation state (drag-to-
+        # rotate, see on_waterfall_drag_update) and passes it in
+        # explicitly rather than this method reading a single shared
+        # self.azimuth/elevation, since more than one such window can
+        # be open at once. Azimuth rotates around the
         # vertical (height) axis, elevation then tilts the camera to
         # look down at the result. No perspective divide - appropriate
         # for a stylized look (the same family of technique classic
@@ -4931,7 +4611,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # onto the canvas. Depth-sorted per quad (not per row, since a
         # flat plane's own rotation can put a far corner of one row
         # closer to the camera than a near corner of another once
-        # azimuth departs from 0) - painter's algorithm, as Pipes does.
+        # azimuth departs from 0) - painter's algorithm.
         quads = []
 
         for row_index in range(row_count - 1):
@@ -5037,506 +4717,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 self.waterfall_azimuth, self.waterfall_elevation,
                 z_length=self.waterfall_height_scale, z_label="Level"
             )
-
-    def spawn_pipe(self):
-
-        # A fresh list of every empty cell, scanned each spawn - only
-        # called occasionally (topping up to pipes_max_pipes after a
-        # pipe dies, or on a full reset), not every tick, so rescanning
-        # up to PIPES_GRID_SIZE**3 cells (512 at the default size) each
-        # time is cheap enough not to bother caching.
-        size = PIPES_GRID_SIZE
-
-        empty_cells = [
-            (x, y, z)
-            for x in range(size) for y in range(size) for z in range(size)
-            if (x, y, z) not in self.pipes_occupied
-        ]
-
-        if not empty_cells:
-            return None
-
-        position = random.choice(empty_cells)
-        self.pipes_occupied.add(position)
-
-        # Cycled (not random) across the bands, so a handful of pipes
-        # spread evenly across the spectrum instead of randomly
-        # clustering on the same one or two bands.
-        band = self.pipes_next_band
-        self.pipes_next_band = (self.pipes_next_band + 1) % len(PIPES_BANDS)
-
-        return {
-            "pos": position,
-            "dir": random.choice(PIPE_DIRECTIONS),
-            "color": self.pipes_band_colors[band % len(self.pipes_band_colors)],
-            "band": band,
-            "step_timer": 0.0,
-        }
-
-    def reset_pipes(self):
-
-        # The batch about to be cleared fades out instead of vanishing
-        # instantly, if enabled - see draw_pipes for how
-        # pipes_fading_segments actually gets rendered and expired.
-        # Skipped when there's nothing to fade (a fresh window that's
-        # never had a batch yet) so the very first reset doesn't fade
-        # in an empty list for no reason.
-        if self.pipes_fade_enabled and self.pipes_segments:
-            self.pipes_fading_segments = list(self.pipes_segments)
-            self.pipes_fade_start_time = time.monotonic()
-        else:
-            self.pipes_fading_segments = []
-
-        self.pipes_occupied = set()
-        self.pipes_segments = []
-        self.pipes_active = []
-
-        for _ in range(self.pipes_max_pipes):
-
-            spawned = self.spawn_pipe()
-
-            if spawned is None:
-                break
-
-            self.pipes_active.append(spawned)
-
-    def magnitude_in_band(self, magnitudes, f_lo, f_hi):
-
-        # Same peak-in-range + sqrt-compression approach as
-        # bars_from_magnitudes, generalized to an arbitrary Hz range
-        # instead of one of its own log-spaced bars specifically.
-        bin_hz = SAMPLE_RATE / FFT_SIZE
-
-        bin_lo = max(0, int(f_lo / bin_hz))
-        bin_hi = max(bin_lo + 1, int(f_hi / bin_hz))
-        bin_hi = min(bin_hi, len(magnitudes))
-
-        if bin_lo >= len(magnitudes):
-            return 0.0
-
-        peak = max(magnitudes[bin_lo:bin_hi])
-
-        return math.sqrt(min(peak / (FFT_SIZE / 4), 1.0))
-
-    def update_pipes_band_levels(self):
-
-        if len(self.spectrum_buffer) != FFT_SIZE:
-            return
-
-        now = time.monotonic()
-
-        if now - self.last_pipes_band_frame_time < PIPES_BAND_FRAME_INTERVAL:
-            return
-
-        self.last_pipes_band_frame_time = now
-
-        magnitudes = self.current_magnitudes()
-
-        for i, (f_lo, f_hi) in enumerate(PIPES_BANDS):
-
-            raw = self.magnitude_in_band(magnitudes, f_lo, f_hi)
-            raw = min(1.0, raw * PIPES_BAND_GAINS[i])
-
-            # Same VU-style fast-attack/slow-release ballistics as
-            # everything else audio-reactive in this file, so a pipe's
-            # speed doesn't flicker with every single FFT frame.
-            self.pipes_band_levels[i] = max(raw, self.pipes_band_levels[i] * 0.85)
-
-    def step_pipe(self, pipe, turn_chance=0.25):
-
-        size = PIPES_GRID_SIZE
-        x, y, z = pipe["pos"]
-        current_dir = pipe["dir"]
-
-        # Mostly keeps going straight (a pipe that turns every single
-        # step looks like noise, not a pipe) - occasionally considers
-        # turning instead, trying the perpendicular directions (never
-        # reversing straight back the way it came - that would look
-        # like backtracking, not a pipe growing) before falling back
-        # to continuing straight if every turn is blocked. turn_chance
-        # itself is driven by that pipe's own band level (pipes_tick) -
-        # a louder band makes its pipes turn more erratically, a
-        # second and more perceptible reactive cue than speed alone
-        # (a direction change is much easier to notice at a glance
-        # than "this one's gliding slightly faster").
-        perpendicular = [
-            d for d in PIPE_DIRECTIONS
-            if d != current_dir and d != tuple(-v for v in current_dir)
-        ]
-        random.shuffle(perpendicular)
-
-        if random.random() < turn_chance:
-            candidates = perpendicular + [current_dir]
-        else:
-            candidates = [current_dir] + perpendicular
-
-        for direction in candidates:
-
-            next_pos = (
-                x + direction[0], y + direction[1], z + direction[2]
-            )
-
-            in_bounds = all(0 <= v < size for v in next_pos)
-
-            if in_bounds and next_pos not in self.pipes_occupied:
-
-                self.pipes_segments.append(
-                    (pipe["pos"], next_pos, pipe["color"], pipe["band"])
-                )
-                self.pipes_occupied.add(next_pos)
-                pipe["pos"] = next_pos
-                pipe["dir"] = direction
-
-                return True
-
-        return False
-
-    def pipes_tick(self):
-
-        dt = self.tick_interval_ms() / 1000.0
-
-        self.update_pipes_band_levels()
-
-        # Beat detection itself always runs (it's cheap - a sum over a
-        # bounded deque plus a couple of comparisons) rather than being
-        # gated behind any one of the three reactions below, so each
-        # of those can be toggled independently of the others: a
-        # sudden jump in overall level above its own recent rolling
-        # average (same rolling-average-comparison idea as DVD
-        # Bounce's own beat detector, kept self-contained here rather
-        # than shared).
-        raw_level = max(rms(self.left), rms(self.right)) * VU_GAIN
-        self.pipes_energy_history.append(raw_level)
-
-        average = (
-            sum(self.pipes_energy_history) / len(self.pipes_energy_history)
-            if self.pipes_energy_history else 0.0
-        )
-
-        self.pipes_beat_cooldown = max(0.0, self.pipes_beat_cooldown - dt)
-
-        beat_fired = (
-            self.pipes_beat_cooldown <= 0.0
-            and raw_level > 0.08
-            and raw_level > average * self.pipes_beat_sensitivity
-        )
-
-        if beat_fired:
-
-            self.pipes_beat_cooldown = 0.25
-
-            # Spawns one bonus pipe beyond pipes_max_pipes, rather
-            # than waiting for the normal top-up-to-max logic to ever
-            # trigger one - a burst of extra activity right on the
-            # hit, fading back to the normal count as it eventually
-            # dies out on its own.
-            if self.pipes_beats_enabled:
-
-                burst = self.spawn_pipe()
-
-                if burst is not None:
-                    self.pipes_active.append(burst)
-
-            # A brief azimuth spin-up plus a small random elevation
-            # nudge - both just added velocity that decays back to 0
-            # on its own (pipes_beat_spin_boost/pipes_beat_tilt_
-            # velocity below), rather than snapping to a specific
-            # angle, so it reads as "the rotation reacted to that hit"
-            # rather than a jarring jump-cut.
-            if self.pipes_beat_rotation_enabled:
-                self.pipes_beat_spin_boost = 10.0
-                self.pipes_beat_tilt_velocity = random.uniform(-8.0, 8.0)
-
-            # A brief punch-in - the same decaying-value idea, added
-            # on top of the user's own Zoom setting in draw_pipes
-            # rather than overwriting it.
-            if self.pipes_beat_zoom_enabled:
-                self.pipes_beat_zoom_boost = 0.35
-
-        # All three decay back toward 0 every tick regardless of
-        # whether a beat just fired this exact tick, same fast-decay
-        # shape as everything else audio-reactive in this file.
-        self.pipes_beat_spin_boost *= 0.88
-        self.pipes_beat_tilt_velocity *= 0.88
-        self.pipes_beat_zoom_boost *= 0.88
-
-        # Slow ambient auto-rotation (plus the beat kick above, when
-        # enabled) - paused while a manual rotate drag is in progress
-        # (on_pipes_drag_begin/end) so the two don't fight over
-        # pipes_azimuth/elevation; azimuth wrapped to stay bounded
-        # rather than growing without limit over a long-running window
-        # (math.cos/sin handle any magnitude fine either way, this is
-        # purely so the value itself doesn't grow forever).
-        if self.pipes_auto_rotate and not self.pipes_dragging:
-
-            direction = getattr(self, "pipes_rotate_direction", 1)
-            self.pipes_azimuth = (
-                self.pipes_azimuth
-                + math.radians(self.pipes_rotate_speed + self.pipes_beat_spin_boost)
-                * dt * direction
-            ) % (2 * math.pi)
-
-            self.pipes_elevation = max(
-                math.radians(-10), min(
-                    math.radians(85),
-                    self.pipes_elevation
-                    + math.radians(self.pipes_beat_tilt_velocity) * dt
-                )
-            )
-
-        # Each pipe advances on its own accumulator now, driven by its
-        # own assigned band's level (see spawn_pipe/
-        # update_pipes_band_levels) - not one shared timer/level for
-        # every pipe - so different pipes visibly move at different
-        # speeds depending on what's happening in their own part of
-        # the spectrum right now.
-        still_active = []
-
-        for pipe in self.pipes_active:
-
-            band_level = self.pipes_band_levels[pipe["band"] % len(self.pipes_band_levels)]
-
-            speed = self.pipes_speed_scale * (
-                1.0 + band_level * 2.5 * self.pipes_reactivity
-            )
-            pipe["step_timer"] += dt * speed
-
-            turn_chance = 0.15 + band_level * 0.5 * self.pipes_reactivity
-
-            alive = True
-
-            # A while loop (not "if") so a very high Speed/Reactivity
-            # combination can advance more than one grid step in a
-            # single tick, rather than being capped at one step per
-            # 16ms regardless of how large the requested speed is.
-            while alive and pipe["step_timer"] >= PIPES_BASE_STEP_INTERVAL:
-                pipe["step_timer"] -= PIPES_BASE_STEP_INTERVAL
-                alive = self.step_pipe(pipe, turn_chance)
-
-            if alive:
-                still_active.append(pipe)
-
-        self.pipes_active = still_active
-
-        while len(self.pipes_active) < self.pipes_max_pipes:
-
-            spawned = self.spawn_pipe()
-
-            if spawned is None:
-                break
-
-            self.pipes_active.append(spawned)
-
-        total_cells = PIPES_GRID_SIZE ** 3
-
-        if (
-            not self.pipes_active
-            or len(self.pipes_occupied) >= total_cells * PIPES_RESET_FRACTION
-        ):
-            self.reset_pipes()
-
-        self.drawing_area.queue_draw()
-
-        return True
-
-    def draw_pipes_grid_wireframe(self, cr, cx, cy, scale):
-
-        # A wireframe outline of the play field's own boundary - the
-        # closest thing to "axes" that make sense for a cube grid a
-        # pipe walks around in, rather than literal labeled X/Y/Z
-        # lines the way Waterfall gets (there's no meaningful
-        # single "zero" origin here the way there is for a magnitude/
-        # frequency/time plot). Drawn fresh every frame, not cached -
-        # 12 edges is cheap enough not to bother.
-        corners = {}
-
-        for cx_u in (-1.0, 1.0):
-            for cy_u in (-1.0, 1.0):
-                for cz_u in (-1.0, 1.0):
-                    corners[(cx_u, cy_u, cz_u)] = self.project_3d_point(
-                        cx_u, cy_u, cz_u, cx, cy, scale,
-                        self.pipes_azimuth, self.pipes_elevation
-                    )
-
-        edges = [
-            ((-1, -1, -1), (1, -1, -1)), ((-1, 1, -1), (1, 1, -1)),
-            ((-1, -1, 1), (1, -1, 1)), ((-1, 1, 1), (1, 1, 1)),
-            ((-1, -1, -1), (-1, 1, -1)), ((1, -1, -1), (1, 1, -1)),
-            ((-1, -1, 1), (-1, 1, 1)), ((1, -1, 1), (1, 1, 1)),
-            ((-1, -1, -1), (-1, -1, 1)), ((1, -1, -1), (1, -1, 1)),
-            ((-1, 1, -1), (-1, 1, 1)), ((1, 1, -1), (1, 1, 1)),
-        ]
-
-        cr.set_source_rgba(*self.canvas_foreground_rgba(0.2))
-        cr.set_line_width(1.0)
-
-        for a, b in edges:
-
-            pa = corners[(float(a[0]), float(a[1]), float(a[2]))]
-            pb = corners[(float(b[0]), float(b[1]), float(b[2]))]
-
-            cr.move_to(pa[0], pa[1])
-            cr.line_to(pb[0], pb[1])
-            cr.stroke()
-
-    def draw_pipes(self, cr, width, height):
-
-        self.paint_background(cr)
-
-        size = PIPES_GRID_SIZE
-        cx = width / 2 + self.pipes_pan_x * width
-        cy = height / 2 + self.pipes_pan_y * height
-        scale = (
-            min(width, height) * 0.38
-            * self.pipes_zoom * (1.0 + self.pipes_beat_zoom_boost)
-        )
-
-        def to_unit(v):
-            return (v / (size - 1) - 0.5) * 2
-
-        if self.pipes_show_grid:
-            self.draw_pipes_grid_wireframe(cr, cx, cy, scale)
-
-        # The previous batch, if still fading (see reset_pipes) - its
-        # own alpha decays linearly over pipes_fade_seconds, expiring
-        # (dropped entirely, not just drawn at 0 alpha) once the fade
-        # finishes, so a fully-faded batch isn't still being projected
-        # and sorted every frame for nothing.
-        fade_alpha = 0.0
-
-        if self.pipes_fading_segments:
-
-            elapsed = time.monotonic() - self.pipes_fade_start_time
-            fade_alpha = max(
-                0.0, 1.0 - elapsed / max(0.01, self.pipes_fade_seconds)
-            )
-
-            if fade_alpha <= 0.0:
-                self.pipes_fading_segments = []
-
-        projected = []
-
-        for cell_a, cell_b, color, band in self.pipes_segments:
-
-            sx1, sy1, d1 = self.project_3d_point(
-                to_unit(cell_a[0]), to_unit(cell_a[1]), to_unit(cell_a[2]),
-                cx, cy, scale, self.pipes_azimuth, self.pipes_elevation
-            )
-            sx2, sy2, d2 = self.project_3d_point(
-                to_unit(cell_b[0]), to_unit(cell_b[1]), to_unit(cell_b[2]),
-                cx, cy, scale, self.pipes_azimuth, self.pipes_elevation
-            )
-
-            projected.append(((d1 + d2) / 2, sx1, sy1, sx2, sy2, color, 1.0, band))
-
-        if fade_alpha > 0.0:
-
-            for cell_a, cell_b, color, band in self.pipes_fading_segments:
-
-                sx1, sy1, d1 = self.project_3d_point(
-                    to_unit(cell_a[0]), to_unit(cell_a[1]), to_unit(cell_a[2]),
-                    cx, cy, scale, self.pipes_azimuth, self.pipes_elevation
-                )
-                sx2, sy2, d2 = self.project_3d_point(
-                    to_unit(cell_b[0]), to_unit(cell_b[1]), to_unit(cell_b[2]),
-                    cx, cy, scale, self.pipes_azimuth, self.pipes_elevation
-                )
-
-                projected.append(
-                    ((d1 + d2) / 2, sx1, sy1, sx2, sy2, color, fade_alpha, band)
-                )
-
-        # Painter's algorithm, like render_waterfall_surface - not
-        # perfect for pipes genuinely crossing in front of/behind one
-        # another mid-segment, but a per-segment back-to-front sort
-        # reads correctly in the vast majority of cases and is far
-        # cheaper than real per-pixel depth testing would be.
-        projected.sort(key=lambda entry: entry[0])
-
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-
-        base_width = self.pipes_base_width
-
-        for depth, sx1, sy1, sx2, sy2, color, alpha, band in projected:
-
-            # Tube thickness pulses with that segment's own band's
-            # live level, when enabled - a second, more continuous
-            # reinforcement of the per-band reactivity on top of speed
-            # (pipes_tick), rather than the only visible cue being how
-            # fast a pipe moves.
-            band_level = (
-                self.pipes_band_levels[band % len(self.pipes_band_levels)]
-                if self.pipes_band_levels else 0.0
-            )
-
-            if self.pipes_pulse_width:
-                cr.set_line_width(base_width * (1.0 + band_level * 1.5))
-            else:
-                cr.set_line_width(base_width)
-
-            if self.pipes_pulse_color:
-                # Brighten toward vivid/white on a loud moment for
-                # that pipe's own band, darken toward dim on a quiet
-                # one - a third reactive cue (on top of speed and
-                # width) using the same band_level already computed
-                # above.
-                factor = 0.45 + 0.85 * band_level
-                cr.set_source_rgba(
-                    min(1.0, color.red * factor),
-                    min(1.0, color.green * factor),
-                    min(1.0, color.blue * factor),
-                    0.95 * alpha
-                )
-            else:
-                cr.set_source_rgba(color.red, color.green, color.blue, 0.95 * alpha)
-
-            cr.move_to(sx1, sy1)
-            cr.line_to(sx2, sy2)
-            cr.stroke()
-
-            if self.pipes_tube_shading:
-
-                # A thin, semi-transparent light stroke offset toward
-                # one side of the segment - a specular highlight
-                # running along the top of a cylinder, the cheapest
-                # plausible stand-in for real lighting Cairo has no
-                # model for. Offset perpendicular to the segment's own
-                # direction, scaled by the segment's current width (a
-                # fatter pulsing tube gets a proportionally wider-
-                # spaced highlight) rather than a fixed pixel amount.
-                current_width = cr.get_line_width()
-                dx = sx2 - sx1
-                dy = sy2 - sy1
-                length = math.hypot(dx, dy)
-
-                if length > 0.001:
-
-                    offset = current_width * 0.22
-                    perp_x = -dy / length * offset
-                    perp_y = dx / length * offset
-
-                    cr.set_source_rgba(1, 1, 1, 0.35 * alpha)
-                    cr.set_line_width(max(0.6, current_width * 0.28))
-                    cr.move_to(sx1 + perp_x, sy1 + perp_y)
-                    cr.line_to(sx2 + perp_x, sy2 + perp_y)
-                    cr.stroke()
-
-        # A bright cap on each still-growing pipe's current head -
-        # otherwise the newest segment's own line end looks identical
-        # to any other joint, with no visual cue for "this is where
-        # it's actively growing from right now."
-        for pipe in self.pipes_active:
-
-            x, y, z = pipe["pos"]
-
-            sx, sy, _ = self.project_3d_point(
-                to_unit(x), to_unit(y), to_unit(z),
-                cx, cy, scale, self.pipes_azimuth, self.pipes_elevation
-            )
-
-            cr.set_source_rgba(1, 1, 1, 0.9)
-            cr.arc(sx, sy, 4, 0, 2 * math.pi)
-            cr.fill()
 
     def draw_frequency_labels(self, cr, width, height):
 
@@ -5745,10 +4925,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if self.dvd_timer:
             GLib.source_remove(self.dvd_timer)
             self.dvd_timer = None
-
-        if self.pipes_timer:
-            GLib.source_remove(self.pipes_timer)
-            self.pipes_timer = None
 
         # Release heavy Cairo surfaces and caches immediately.
         self.vector_surface = None
