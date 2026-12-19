@@ -1,0 +1,940 @@
+# mini_gl.py
+#
+# Copyright 2026 Cameron
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Mini visualizers drawn on the GPU (docs/mini-viz-gl-rewrite.md).
+
+MiniGLCanvas is a Gtk.GLArea that sits under the window's DrawingArea:
+the DrawingArea keeps input, the cursor and the text labels (redrawn
+only when something changes), the GLArea draws the visualizer itself,
+once per audio frame. Each supported kind is one fragment shader over a
+full-window triangle, reading small textures: the per-bar levels and
+holds, the spectrogram history ring, and 256-entry palette lookups
+built from the same palette_color LUTs the Cairo drawing uses.
+
+GL is called through ctypes, as projectm_view.py does for projectM.
+"""
+
+import ctypes
+import json
+import os
+from array import array
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+
+from gi.repository import GLib, Gtk
+
+
+GL_COLOR_BUFFER_BIT = 0x4000
+GL_BLEND = 0x0BE2
+GL_SCISSOR_TEST = 0x0C11
+GL_ONE = 1
+GL_ONE_MINUS_SRC_ALPHA = 0x0303
+GL_TRIANGLES = 0x0004
+GL_TEXTURE_2D = 0x0DE1
+GL_TEXTURE0 = 0x84C0
+GL_TEXTURE_MIN_FILTER = 0x2801
+GL_TEXTURE_MAG_FILTER = 0x2800
+GL_TEXTURE_WRAP_S = 0x2802
+GL_TEXTURE_WRAP_T = 0x2803
+GL_NEAREST = 0x2600
+GL_CLAMP_TO_EDGE = 0x812F
+GL_R32F = 0x822E
+GL_RED = 0x1903
+GL_RGBA = 0x1908
+GL_RGBA8 = 0x8058
+GL_FLOAT = 0x1406
+GL_UNSIGNED_BYTE = 0x1401
+GL_UNPACK_ALIGNMENT = 0x0CF5
+GL_VIEWPORT = 0x0BA2
+GL_FRAGMENT_SHADER = 0x8B30
+GL_VERTEX_SHADER = 0x8B31
+GL_COMPILE_STATUS = 0x8B81
+GL_LINK_STATUS = 0x8B82
+
+_gl = None
+_gl_error = None
+
+
+def _load_gl():
+
+    global _gl, _gl_error
+
+    if _gl is not None or _gl_error is not None:
+        return _gl
+
+    try:
+        gl = ctypes.CDLL("libGL.so.1")
+    except OSError as error:
+        _gl_error = str(error)
+        return None
+
+    c_uint, c_int, c_float, c_void_p = ctypes.c_uint, ctypes.c_int, ctypes.c_float, ctypes.c_void_p
+    signatures = {
+        "glClearColor": [c_float] * 4,
+        "glClear": [c_uint],
+        "glEnable": [c_uint],
+        "glDisable": [c_uint],
+        "glScissor": [c_int] * 4,
+        "glBlendFuncSeparate": [c_uint] * 4,
+        "glGetIntegerv": [c_uint, ctypes.POINTER(c_int)],
+        "glGenVertexArrays": [c_int, ctypes.POINTER(c_uint)],
+        "glDeleteVertexArrays": [c_int, ctypes.POINTER(c_uint)],
+        "glBindVertexArray": [c_uint],
+        "glGenTextures": [c_int, ctypes.POINTER(c_uint)],
+        "glDeleteTextures": [c_int, ctypes.POINTER(c_uint)],
+        "glBindTexture": [c_uint, c_uint],
+        "glActiveTexture": [c_uint],
+        "glTexParameteri": [c_uint, c_uint, c_int],
+        "glPixelStorei": [c_uint, c_int],
+        "glTexImage2D": [c_uint, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, c_void_p],
+        "glTexSubImage2D": [c_uint, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, c_void_p],
+        "glCreateShader": [c_uint],
+        "glShaderSource": [c_uint, c_int, ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(c_int)],
+        "glCompileShader": [c_uint],
+        "glGetShaderiv": [c_uint, c_uint, ctypes.POINTER(c_int)],
+        "glGetShaderInfoLog": [c_uint, c_int, ctypes.POINTER(c_int), ctypes.c_char_p],
+        "glDeleteShader": [c_uint],
+        "glCreateProgram": [],
+        "glAttachShader": [c_uint, c_uint],
+        "glLinkProgram": [c_uint],
+        "glGetProgramiv": [c_uint, c_uint, ctypes.POINTER(c_int)],
+        "glGetProgramInfoLog": [c_uint, c_int, ctypes.POINTER(c_int), ctypes.c_char_p],
+        "glDeleteProgram": [c_uint],
+        "glUseProgram": [c_uint],
+        "glGetUniformLocation": [c_uint, ctypes.c_char_p],
+        "glUniform1i": [c_int, c_int],
+        "glUniform1f": [c_int, c_float],
+        "glUniform2f": [c_int, c_float, c_float],
+        "glUniform3f": [c_int, c_float, c_float, c_float],
+        "glUniform4f": [c_int, c_float, c_float, c_float, c_float],
+        "glDrawArrays": [c_uint, c_int, c_int],
+    }
+
+    try:
+        for name, argtypes in signatures.items():
+            getattr(gl, name).argtypes = argtypes
+    except AttributeError as error:
+        _gl_error = str(error)
+        return None
+
+    gl.glCreateShader.restype = c_uint
+    gl.glCreateProgram.restype = c_uint
+    gl.glGetUniformLocation.restype = c_int
+
+    _gl = gl
+    return gl
+
+
+# Kinds with a GL renderer so far (phase 1 of the plan).
+GL_KINDS = ("spectrum", "spectrogram")
+
+_renderer_choice = None
+
+
+def mini_renderer():
+    """"gl" or "cairo": MELANGE_MINI_RENDERER, else settings.json's
+    hidden "mini_renderer" key, else "cairo". Read once."""
+
+    global _renderer_choice
+
+    if _renderer_choice is None:
+        choice = os.environ.get("MELANGE_MINI_RENDERER")
+        if not choice:
+            try:
+                path = Path(GLib.get_user_config_dir()) / "melange" / "settings.json"
+                choice = json.loads(path.read_text()).get("mini_renderer")
+            except (OSError, ValueError, AttributeError):
+                choice = None
+        _renderer_choice = "gl" if choice == "gl" else "cairo"
+
+    return _renderer_choice
+
+
+def wants_gl(kind):
+
+    return kind in GL_KINDS and mini_renderer() == "gl" and _load_gl() is not None
+
+
+# --- shaders ------------------------------------------------------------
+
+VERTEX_SHADER = """
+void main() {
+    // One triangle that covers the whole viewport, no buffers needed.
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+
+# Shared by every kind's fragment shader: pixel position in the same
+# logical (Cairo) coordinates the old drawing used - origin top-left,
+# y down - plus the reflection pass, and helpers for antialiased boxes
+# and palette lookups.
+FRAGMENT_COMMON = """
+uniform vec2 u_size;        // widget size, logical px
+uniform float u_scale;      // device px per logical px
+uniform float u_content_h;  // height the kind draws into (70% with Mirror)
+uniform int u_reflect;      // 1 = the faded, flipped reflection pass
+uniform sampler2D u_lut;    // 256 x rows palette lookups, RGBA8
+out vec4 frag;
+
+vec4 over(vec4 top, vec4 bottom) {
+    return top + bottom * (1.0 - top.a);
+}
+
+// Coverage of the logical-px span [a, b] by the pixel centred on p.
+float span(float p, float a, float b) {
+    float half_px = 0.5 / u_scale;
+    return clamp((min(p + half_px, b) - max(p - half_px, a)) * u_scale, 0.0, 1.0);
+}
+
+float box(vec2 p, vec2 lo, vec2 hi) {
+    return span(p.x, lo.x, hi.x) * span(p.y, lo.y, hi.y);
+}
+
+vec3 lut(int row, float t) {
+    int i = int(clamp(t, 0.0, 1.0) * 255.0 + 0.5);
+    return texelFetch(u_lut, ivec2(i, row), 0).rgb;
+}
+
+vec4 content(vec2 p);
+
+void main() {
+    vec2 p = vec2(gl_FragCoord.x, u_size.y * u_scale - gl_FragCoord.y) / u_scale;
+    float fade = 1.0;
+    if (u_reflect == 1) {
+        float reflection_h = max(1.0, u_size.y - u_content_h);
+        fade = 0.4 * (1.0 - (p.y - u_content_h) / reflection_h);
+        p.y = 2.0 * u_content_h - p.y;
+    }
+    frag = content(p) * fade;
+}
+"""
+
+SPECTRUM_SHADER = """
+uniform sampler2D u_levels;  // R32F, n x 2: row 0 levels, row 1 holds
+uniform int u_bars;
+uniform int u_style;         // 0 bars, 1 LED, 2 smooth
+uniform int u_color_mode;    // 0 solid, 1 lengthwise palette, 2 vertical palette
+uniform vec3 u_color;
+uniform float u_margin;
+uniform float u_gap;
+uniform float u_bar_w;
+uniform float u_height_scale;
+uniform int u_peak_hold;
+uniform vec4 u_hold_color;   // premultiplied later; alpha = fallback alpha
+uniform int u_hold_base;     // 1 = hold takes the bar's own colour
+uniform int u_segments;
+uniform float u_seg_gap;
+uniform float u_seg_h;
+uniform int u_hold_style;    // 0 filled, 1 outline, 2 line
+uniform float u_led_thickness;
+
+float level_at(int i) { return texelFetch(u_levels, ivec2(i, 0), 0).r; }
+float hold_at(int i) { return texelFetch(u_levels, ivec2(i, 1), 0).r; }
+
+vec4 premul(vec3 c, float a) { return vec4(c * a, a); }
+
+vec3 bar_color(int i, float vertical_t) {
+    if (u_color_mode == 1) return lut(0, float(i) / float(max(1, u_bars - 1)));
+    if (u_color_mode == 2) return lut(0, vertical_t);
+    return u_color;
+}
+
+vec4 hold_paint(vec3 base) {
+    vec3 c = u_hold_base == 1 ? base : u_hold_color.rgb;
+    return premul(c, u_hold_color.a);
+}
+
+vec4 bars(vec2 p) {
+    float bar_h = u_size.y * 0.0 + u_content_h - u_margin * 2.0;
+    float pitch = u_bar_w + u_gap;
+    int i = int(floor((p.x - u_margin) / pitch));
+    vec4 result = vec4(0.0);
+    // A pixel can straddle two bars when they're narrow: check both.
+    for (int k = 0; k < 2; k++) {
+        int j = i + k;
+        if (j < 0 || j >= u_bars) continue;
+        float x0 = u_margin + float(j) * pitch;
+        float bottom = u_margin + bar_h;
+        float filled = bar_h * min(level_at(j), 1.0) * u_height_scale;
+        float cover = box(p, vec2(x0, bottom - filled), vec2(x0 + u_bar_w, bottom));
+        float vt = (bottom - p.y) / max(bar_h, 1.0);
+        vec4 c = premul(bar_color(j, vt), cover);
+        if (u_peak_hold == 1) {
+            float hold = min(hold_at(j), 1.0) * u_height_scale;
+            float hold_y = u_margin + (bar_h - bar_h * min(hold_at(j), 1.0) * u_height_scale);
+            float hc = box(p, vec2(x0, hold_y - 2.0), vec2(x0 + u_bar_w, hold_y));
+            vec3 base = u_color_mode == 2 ? lut(0, min(hold, 1.0)) : bar_color(j, 0.0);
+            c = over(hold_paint(base) * hc, c);
+        }
+        result = over(c, result);
+    }
+    return result;
+}
+
+vec4 led(vec2 p) {
+    float bar_h = u_content_h - u_margin * 2.0;
+    float pitch = u_bar_w + u_gap;
+    float seg_pitch = u_seg_h + u_seg_gap;
+    float bottom = u_margin + bar_h;
+    int i = int(floor((p.x - u_margin) / pitch));
+    int s = int(floor((bottom - p.y) / seg_pitch));
+    vec4 result = vec4(0.0);
+    for (int k = 0; k < 2; k++) {
+        int j = i + k;
+        if (j < 0 || j >= u_bars) continue;
+        float x0 = u_margin + float(j) * pitch;
+        float level = min(level_at(j), 1.0) * u_height_scale;
+        int hold_s = -1;
+        if (u_peak_hold == 1) {
+            float hold = min(hold_at(j) * u_height_scale, 1.0);
+            hold_s = min(u_segments - 1, int(hold * float(u_segments)));
+        }
+        for (int m = 0; m < 2; m++) {
+            int t = s + m;
+            if (t < 0 || t >= u_segments) continue;
+            float seg_y = bottom - float(t + 1) * u_seg_h - float(t) * u_seg_gap;
+            float cover = box(p, vec2(x0, seg_y), vec2(x0 + u_bar_w, seg_y + u_seg_h));
+            if (cover <= 0.0) continue;
+            float threshold = float(t + 1) / float(u_segments);
+            vec3 color = u_color_mode == 1
+                ? lut(0, float(j) / float(max(1, u_bars - 1)))
+                : lut(1, threshold);
+            bool lit = level >= threshold - 1.0 / float(u_segments);
+            vec4 c;
+            if (t == hold_s) {
+                vec4 hp = hold_paint(color);
+                vec4 dim = premul(color, 0.12) * cover;
+                if (u_hold_style == 0) {
+                    c = hp * cover;
+                } else if (u_hold_style == 1) {
+                    float outer = box(p, vec2(x0, seg_y), vec2(x0 + u_bar_w, seg_y + u_seg_h));
+                    float inner = box(p, vec2(x0 + 1.5, seg_y + 1.5),
+                                      vec2(x0 + u_bar_w - 1.5, seg_y + u_seg_h - 1.5));
+                    c = over(hp * max(outer - inner, 0.0), dim);
+                } else {
+                    float line_h = max(1.0, u_seg_h * 0.18 * u_led_thickness);
+                    float line_y = seg_y + (u_seg_h - line_h) / 2.0;
+                    float lc = box(p, vec2(x0 + 1.5, line_y),
+                                   vec2(x0 + 1.5 + max(1.0, u_bar_w - 3.0), line_y + line_h));
+                    c = over(hp * lc, dim);
+                }
+            } else {
+                c = premul(color, lit ? 1.0 : 0.12) * cover;
+            }
+            result = over(c, result);
+        }
+    }
+    return result;
+}
+
+// The Catmull-Rom spline through the bar levels, as the Cairo version
+// built it: one cubic Bezier per pair of points, end points doubled.
+vec2 point_at(int i, float inner_w, float baseline, float bar_h) {
+    i = clamp(i, 0, u_bars - 1);
+    float x = u_margin + inner_w * float(i) / float(u_bars - 1);
+    return vec2(x, baseline - bar_h * min(level_at(i), 1.0) * u_height_scale);
+}
+
+vec4 smooth_curve(vec2 p) {
+    if (u_bars < 2) return vec4(0.0);
+    float inner_w = u_size.x - u_margin * 2.0;
+    float bar_h = u_content_h - u_margin * 2.0;
+    float baseline = u_margin + bar_h;
+    float dx = inner_w / float(u_bars - 1);
+    float x_end = u_margin + inner_w;
+    vec4 result = vec4(0.0);
+
+    if (p.x >= u_margin - 2.0 && p.x <= x_end + 2.0) {
+        int i = clamp(int(floor((p.x - u_margin) / dx)), 0, u_bars - 2);
+        vec2 p0 = point_at(i - 1, inner_w, baseline, bar_h);
+        vec2 p1 = point_at(i, inner_w, baseline, bar_h);
+        vec2 p2 = point_at(i + 1, inner_w, baseline, bar_h);
+        vec2 p3 = point_at(i + 2, inner_w, baseline, bar_h);
+        if (i == 0) p0 = p1;
+        if (i + 2 > u_bars - 1) p3 = p2;
+        vec2 c1 = p1 + (p2 - p0) / 6.0;
+        vec2 c2 = p2 - (p3 - p1) / 6.0;
+        // Solve x(t) = p.x (monotone in x), then y(t) and the slope.
+        float t = clamp((p.x - p1.x) / max(dx, 1e-4), 0.0, 1.0);
+        for (int n = 0; n < 4; n++) {
+            float u = 1.0 - t;
+            float x = u*u*u*p1.x + 3.0*u*u*t*c1.x + 3.0*u*t*t*c2.x + t*t*t*p2.x;
+            float dxdt = 3.0*u*u*(c1.x - p1.x) + 6.0*u*t*(c2.x - c1.x) + 3.0*t*t*(p2.x - c2.x);
+            t = clamp(t - (x - p.x) / max(dxdt, 1e-4), 0.0, 1.0);
+        }
+        float u = 1.0 - t;
+        float y = u*u*u*p1.y + 3.0*u*u*t*c1.y + 3.0*u*t*t*c2.y + t*t*t*p2.y;
+        float dxdt = 3.0*u*u*(c1.x - p1.x) + 6.0*u*t*(c2.x - c1.x) + 3.0*t*t*(p2.x - c2.x);
+        float dydt = 3.0*u*u*(c1.y - p1.y) + 6.0*u*t*(c2.y - c1.y) + 3.0*t*t*(p2.y - c2.y);
+        float slope = dydt / max(dxdt, 1e-4);
+        float dist = (p.y - y) / sqrt(1.0 + slope * slope);   // + below the curve
+
+        float inside_x = span(p.x, u_margin, x_end);
+        float fill = clamp(dist * u_scale + 0.5, 0.0, 1.0) * span(p.y, -1e6, baseline) * inside_x;
+        vec4 fill_color;
+        if (u_color_mode == 2) fill_color = premul(lut(0, (baseline - p.y) / max(bar_h, 1.0)), 0.85 / 0.85);
+        else if (u_color_mode == 1) fill_color = premul(lut(0, (p.x - u_margin) / max(inner_w, 1.0)), 1.0);
+        else fill_color = premul(u_color, 0.85);
+        result = fill_color * fill;
+
+        // 1.2 px outline: the curve, both end verticals, the baseline.
+        float w = 0.6;
+        float line = span(dist, -w, w) * inside_x * step(p.y, baseline + w);
+        line = max(line, span(p.y, baseline - w, baseline + w) * inside_x);
+        float first_y = point_at(0, inner_w, baseline, bar_h).y;
+        float last_y = point_at(u_bars - 1, inner_w, baseline, bar_h).y;
+        line = max(line, span(p.x, u_margin - w, u_margin + w) * span(p.y, first_y, baseline + w));
+        line = max(line, span(p.x, x_end - w, x_end + w) * span(p.y, last_y, baseline + w));
+        result = over(vec4(1.0, 1.0, 1.0, 1.0) * 0.3 * line, result);
+    }
+
+    if (u_peak_hold == 1) {
+        int i = int(floor((p.x - u_margin) / dx + 0.5));
+        for (int k = -1; k <= 1; k++) {
+            int j = i + k;
+            if (j < 0 || j >= u_bars) continue;
+            float x = u_margin + inner_w * float(j) / float(u_bars - 1);
+            float hold = min(hold_at(j), 1.0);
+            float y = baseline - bar_h * hold * u_height_scale;
+            float hc = box(p, vec2(x - 3.0, y - 1.0), vec2(x + 3.0, y + 1.0));
+            vec3 base = u_color_mode == 2 ? lut(0, min(hold * u_height_scale, 1.0))
+                : (u_color_mode == 1 ? lut(0, float(j) / float(max(1, u_bars - 1))) : u_color);
+            result = over(hold_paint(base) * hc, result);
+        }
+    }
+    return result;
+}
+
+vec4 content(vec2 p) {
+    if (p.y < 0.0 || p.y > u_content_h) return vec4(0.0);
+    if (u_style == 1) return led(p);
+    if (u_style == 2) return smooth_curve(p);
+    return bars(p);
+}
+"""
+
+SPECTROGRAM_SHADER = """
+uniform sampler2D u_history;  // R32F, columns x bins ring
+uniform int u_columns;
+uniform int u_bins;
+uniform int u_newest;         // slot of the newest column
+uniform int u_filled;         // columns written so far (<= u_columns)
+uniform float u_ceiling;
+uniform int u_vertical;
+
+vec4 content(vec2 p) {
+    float w = u_size.x;
+    float h = u_content_h;
+    if (p.y < 0.0 || p.y > h) return vec4(0.0);
+    int column;
+    int bin;
+    if (u_vertical == 1) {
+        column = int(floor((h - p.y) / (h / float(u_columns))));
+        bin = u_bins - 1 - int(floor((w - p.x) / (w / float(u_bins))));
+    } else {
+        column = int(floor(p.x / (w / float(u_columns))));
+        bin = u_bins - 1 - int(floor(p.y / (h / float(u_bins))));
+    }
+    column = clamp(column, 0, u_columns - 1);
+    bin = clamp(bin, 0, u_bins - 1);
+    int age = u_columns - 1 - column;
+    if (age >= u_filled) return vec4(0.0);
+    int slot = (u_newest - age + u_columns * 2) % u_columns;
+    float level = texelFetch(u_history, ivec2(slot, bin), 0).r;
+    // Quantized to 256 steps, as the Cairo version's pixel table was.
+    vec3 c = lut(0, clamp(level / u_ceiling, 0.0, 1.0));
+    return vec4(c, 1.0);
+}
+"""
+
+
+class _Program:
+
+    def __init__(self, gl, use_es, fragment_body):
+
+        header = "#version 300 es\nprecision highp float;\nprecision highp int;\n" if use_es \
+            else "#version 330 core\n"
+        vs = self._compile(gl, GL_VERTEX_SHADER, header + VERTEX_SHADER)
+        fs = self._compile(gl, GL_FRAGMENT_SHADER, header + FRAGMENT_COMMON + fragment_body)
+
+        program = gl.glCreateProgram()
+        gl.glAttachShader(program, vs)
+        gl.glAttachShader(program, fs)
+        gl.glLinkProgram(program)
+        gl.glDeleteShader(vs)
+        gl.glDeleteShader(fs)
+
+        status = ctypes.c_int()
+        gl.glGetProgramiv(program, GL_LINK_STATUS, ctypes.byref(status))
+        if not status.value:
+            log = ctypes.create_string_buffer(4096)
+            gl.glGetProgramInfoLog(program, 4096, None, log)
+            gl.glDeleteProgram(program)
+            raise RuntimeError("link failed: " + log.value.decode(errors="replace"))
+
+        self.gl = gl
+        self.id = program
+        self.locations = {}
+
+    @staticmethod
+    def _compile(gl, kind, source):
+
+        shader = gl.glCreateShader(kind)
+        text = ctypes.c_char_p(source.encode())
+        gl.glShaderSource(shader, 1, ctypes.byref(text), None)
+        gl.glCompileShader(shader)
+
+        status = ctypes.c_int()
+        gl.glGetShaderiv(shader, GL_COMPILE_STATUS, ctypes.byref(status))
+        if not status.value:
+            log = ctypes.create_string_buffer(4096)
+            gl.glGetShaderInfoLog(shader, 4096, None, log)
+            gl.glDeleteShader(shader)
+            raise RuntimeError("compile failed: " + log.value.decode(errors="replace"))
+
+        return shader
+
+    def loc(self, name):
+
+        location = self.locations.get(name)
+        if location is None:
+            location = self.gl.glGetUniformLocation(self.id, name.encode())
+            self.locations[name] = location
+        return location
+
+    def set(self, name, *values):
+        """Float uniform(s): every value is sent as a float."""
+
+        location = self.loc(name)
+        if location < 0:
+            return
+        values = [float(v) for v in values]
+        gl = self.gl
+        if len(values) == 1:
+            gl.glUniform1f(location, *values)
+        elif len(values) == 2:
+            gl.glUniform2f(location, *values)
+        elif len(values) == 3:
+            gl.glUniform3f(location, *values)
+        else:
+            gl.glUniform4f(location, *values)
+
+    def set_int(self, name, value):
+        """int / bool / sampler uniform."""
+
+        location = self.loc(name)
+        if location >= 0:
+            self.gl.glUniform1i(location, int(value))
+
+    def delete(self):
+
+        self.gl.glDeleteProgram(self.id)
+
+
+class _Texture:
+    """A nearest-sampled 2D texture, reallocated when its size changes."""
+
+    def __init__(self, gl, internal, fmt, kind):
+
+        self.gl = gl
+        self.internal, self.fmt, self.kind = internal, fmt, kind
+        tex = ctypes.c_uint()
+        gl.glGenTextures(1, ctypes.byref(tex))
+        self.id = tex.value
+        self.size = None
+        gl.glBindTexture(GL_TEXTURE_2D, self.id)
+        for pname, value in (
+            (GL_TEXTURE_MIN_FILTER, GL_NEAREST), (GL_TEXTURE_MAG_FILTER, GL_NEAREST),
+            (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+        ):
+            gl.glTexParameteri(GL_TEXTURE_2D, pname, value)
+
+    def upload(self, width, height, data):
+
+        gl = self.gl
+        gl.glBindTexture(GL_TEXTURE_2D, self.id)
+        pointer = _pointer(data)
+        if self.size != (width, height):
+            gl.glTexImage2D(GL_TEXTURE_2D, 0, self.internal, width, height, 0, self.fmt, self.kind, pointer)
+            self.size = (width, height)
+        else:
+            gl.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, self.fmt, self.kind, pointer)
+
+    def upload_region(self, x, y, width, height, data):
+
+        self.gl.glBindTexture(GL_TEXTURE_2D, self.id)
+        self.gl.glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, self.fmt, self.kind, _pointer(data))
+
+    def bind(self, unit):
+
+        self.gl.glActiveTexture(GL_TEXTURE0 + unit)
+        self.gl.glBindTexture(GL_TEXTURE_2D, self.id)
+
+    def delete(self):
+
+        tex = ctypes.c_uint(self.id)
+        self.gl.glDeleteTextures(1, ctypes.byref(tex))
+
+
+def _pointer(data):
+
+    if data is None:
+        return None
+    if isinstance(data, (bytes, bytearray)):
+        data = bytearray(data) if isinstance(data, bytes) else data
+        return ctypes.cast((ctypes.c_char * len(data)).from_buffer(data), ctypes.c_void_p)
+    address, _length = data.buffer_info()
+    return ctypes.c_void_p(address)
+
+
+def _floats(values, length):
+
+    data = array("f", values)
+    if len(data) < length:
+        data.extend([0.0] * (length - len(data)))
+    return data
+
+
+# --- per-kind renderers -------------------------------------------------
+
+class _Renderer:
+    """One kind's GL drawing: built when the context is realized,
+    freed on unrealize. render() draws one pass; the canvas calls it
+    once, or twice with Mirror Reflection."""
+
+    def __init__(self, gl, use_es, shader):
+
+        self.gl = gl
+        self.program = _Program(gl, use_es, shader)
+        self.lut = _Texture(gl, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)
+        self.lut_key = None
+
+    def upload_lut(self, key, rows):
+        """rows: lists of 256 (r, g, b) in 0..1. Re-uploaded only when
+        key (palette, Match/Reverse signature, colours...) changes."""
+
+        if key == self.lut_key:
+            return
+        data = bytearray()
+        for row in rows:
+            for r, g, b in row:
+                data += bytes((
+                    int(max(0.0, min(1.0, r)) * 255 + 0.5),
+                    int(max(0.0, min(1.0, g)) * 255 + 0.5),
+                    int(max(0.0, min(1.0, b)) * 255 + 0.5), 255,
+                ))
+        self.lut.upload(256, len(rows), data)
+        self.lut_key = key
+
+    def delete(self):
+
+        self.program.delete()
+        self.lut.delete()
+
+
+class SpectrumRenderer(_Renderer):
+
+    STYLES = {"bars": 0, "led": 1, "smooth": 2}
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, SPECTRUM_SHADER)
+        self.levels = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+
+    def prepare(self, win, width, height):
+        """Per frame, before the passes: levels, palettes, uniforms."""
+
+        win.update_spectrum_levels()
+
+        bars = max(1, win.num_bars)
+        holds = win.spectrum_bar_holds if win.peak_hold else []
+        self.levels.upload(bars, 2, _floats(list(win.bar_levels[:bars]) + [0.0] * (bars - len(win.bar_levels[:bars])) + list(holds[:bars]), bars * 2))
+
+        rainbow = win.color_mode not in ("solid", "classic")
+        style = self.STYLES.get(win.spectrum_style, 0)
+
+        if not rainbow:
+            color_mode = 0
+        elif style == 1:
+            color_mode = 1 if win.spectrum_gradient_direction == "lengthwise" else 2
+        else:
+            color_mode = 2 if win.spectrum_gradient_direction == "vertical" else 1
+
+        zones = (win.spectrum_yellow_zone, win.spectrum_red_zone)
+        key = (
+            win.color_mode, win.reverse_colors, win.color_sync, win.color_signature,
+            _main_version(), zones, _rgb(win.color),
+        )
+        if key != self.lut_key:
+            self.upload_lut(key, [
+                [win.mode_color(i / 255) if rainbow else _rgb(win.color) for i in range(256)],
+                [win.meter_color(i / 255, zones) for i in range(256)],
+            ])
+
+        fallback = {0: 1.0, 1: 0.9, 2: 0.8}[style]
+        tint = win.peak_hold_tint
+        if tint in ("custom", "main", "white"):
+            hold = win.peak_hold_draw_color(fallback)
+            hold_base = 0
+        else:
+            hold = (0.0, 0.0, 0.0, fallback)
+            hold_base = 1
+
+        if style == 2:
+            margin = win.spectrum_bar_layout(width, bars)[0]
+            gap = bar_w = 0.0
+        else:
+            margin, gap, bar_w = win.spectrum_bar_layout(width, bars)
+
+        content_h = height * 0.7 if win.mirror_reflection else height
+        bar_h = content_h - margin * 2
+        segments = max(2, win.spectrum_led_segments)
+        seg_gap = min(3, bar_h / segments / 4)
+        seg_h = (bar_h - seg_gap * (segments - 1)) / segments
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.levels.bind(1)
+        p.set_int("u_levels", 1)
+        p.set_int("u_bars", bars)
+        p.set_int("u_style", style)
+        p.set_int("u_color_mode", color_mode)
+        p.set("u_color", *_rgb(win.color))
+        p.set("u_margin", margin)
+        p.set("u_gap", gap)
+        p.set("u_bar_w", bar_w)
+        p.set("u_height_scale", win.spectrum_height_scale)
+        p.set_int("u_peak_hold", 1 if win.peak_hold else 0)
+        p.set("u_hold_color", *hold)
+        p.set_int("u_hold_base", hold_base)
+        p.set_int("u_segments", segments)
+        p.set("u_seg_gap", seg_gap)
+        p.set("u_seg_h", seg_h)
+        p.set_int("u_hold_style", {"filled": 0, "outline": 1}.get(win.peak_hold_style, 2))
+        p.set("u_led_thickness", getattr(win, "spectrum_led_thickness", 1.0))
+
+    def delete(self):
+
+        super().delete()
+        self.levels.delete()
+
+
+class SpectrogramRenderer(_Renderer):
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, SPECTROGRAM_SHADER)
+        self.history = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+        self.bins = None
+        self.written = 0     # spectrogram_append_count already uploaded
+
+    def prepare(self, win, width, height):
+
+        from melange.aux_window import SPECTROGRAM_COLUMNS
+
+        win.update_spectrogram_columns()
+
+        columns = SPECTROGRAM_COLUMNS
+        bins = max(1, win.num_bars)
+        count = win.spectrogram_append_count
+        history = win.spectrogram_columns
+
+        if bins != self.bins:
+            # (Re)fill the ring from the history the window keeps: slot
+            # of append number k is k % columns.
+            self.history.upload(columns, bins, _floats([], columns * bins))
+            self.bins = bins
+            self.written = count - len(history)
+
+        new = count - self.written
+        if new > 0:
+            recent = list(history)[-min(new, columns):]
+            first = count - len(recent)
+            for offset, levels in enumerate(recent):
+                slot = (first + offset) % columns
+                self.history.upload_region(slot, 0, 1, bins, _floats(levels[:bins], bins))
+            self.written = count
+
+        key = ("spectrogram",) + tuple(win.spectrogram_color_key())
+        if key != self.lut_key:
+            self.upload_lut(key, [[
+                win.spectrogram_lut_color(i / 255) for i in range(256)
+            ]])
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.history.bind(1)
+        p.set_int("u_history", 1)
+        p.set_int("u_columns", columns)
+        p.set_int("u_bins", bins)
+        p.set_int("u_newest", (count - 1) % columns if count else 0)
+        p.set_int("u_filled", min(len(history), columns, count))
+        p.set("u_ceiling", max(0.05, win.spectrogram_color_ceiling))
+        p.set_int("u_vertical", 1 if win.spectrogram_vertical else 0)
+
+    def delete(self):
+
+        super().delete()
+        self.history.delete()
+
+
+RENDERERS = {"spectrum": SpectrumRenderer, "spectrogram": SpectrogramRenderer}
+
+
+def _rgb(color):
+
+    return (color.red, color.green, color.blue)
+
+
+def _main_version():
+
+    from melange.mini_visualizer_base import MAIN_PALETTE_VERSION
+    return MAIN_PALETTE_VERSION[0]
+
+
+# --- the canvas -----------------------------------------------------------
+
+class MiniGLCanvas(Gtk.GLArea):
+    """Draws one mini visualizer window's kind with GL. on_failed is
+    called (once) if GL can't be used, so the window can go back to
+    drawing with Cairo."""
+
+    def __init__(self, window, on_failed):
+
+        super().__init__()
+        self.window = window
+        self.on_failed = on_failed
+        self.renderer = None
+        self.vao = None
+        self.failed = False
+
+        self.set_required_version(3, 3)
+        # Transparent background mode needs an alpha channel (GTK 4.20
+        # dropped set_has_alpha; older ones default to opaque).
+        if hasattr(self, "set_has_alpha"):
+            self.set_has_alpha(True)
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_can_target(False)
+
+        self.connect("realize", self.on_realize)
+        self.connect("unrealize", self.on_unrealize)
+        self.connect("render", self.on_render)
+
+    def fail(self, message):
+
+        print("mini visualizer GL:", message)
+        if not self.failed:
+            self.failed = True
+            GLib.idle_add(self.on_failed)
+
+    def on_realize(self, area):
+
+        self.make_current()
+        if self.get_error() is not None:
+            self.fail(self.get_error().message)
+            return
+
+        gl = _load_gl()
+        if gl is None:
+            self.fail(f"libGL couldn't be loaded ({_gl_error})")
+            return
+
+        try:
+            self.renderer = RENDERERS[self.window.kind](gl, self.get_context().get_use_es())
+        except (RuntimeError, KeyError) as error:
+            self.fail(str(error))
+            return
+
+        vao = ctypes.c_uint()
+        gl.glGenVertexArrays(1, ctypes.byref(vao))
+        self.vao = vao.value
+
+    def on_unrealize(self, area):
+
+        self.make_current()
+        if self.get_error() is not None:
+            return
+        if self.renderer is not None:
+            self.renderer.delete()
+            self.renderer = None
+        if self.vao is not None:
+            vao = ctypes.c_uint(self.vao)
+            _gl.glDeleteVertexArrays(1, ctypes.byref(vao))
+            self.vao = None
+
+    def on_render(self, area, context):
+
+        if self.renderer is None:
+            return False
+
+        gl = _gl
+        win = self.window
+        width = max(1, self.get_width())
+        height = max(1, self.get_height())
+
+        viewport = (ctypes.c_int * 4)()
+        gl.glGetIntegerv(GL_VIEWPORT, viewport)
+        fb_width, fb_height = viewport[2], viewport[3]
+        scale = fb_width / width if fb_width else 1.0
+
+        rgb = win.background_rgb()
+        if rgb is None:
+            gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+        else:
+            gl.glClearColor(rgb[0], rgb[1], rgb[2], 1.0)
+        gl.glClear(GL_COLOR_BUFFER_BIT)
+
+        with win.effective_colors():
+            self.renderer.prepare(win, width, height)
+
+        mirror = win.mirror_reflection
+        content_h = height * 0.7 if mirror else height
+
+        program = self.renderer.program
+        self.renderer.lut.bind(0)
+        program.set_int("u_lut", 0)
+        program.set("u_size", width, height)
+        program.set("u_scale", scale)
+        program.set("u_content_h", content_h)
+
+        gl.glEnable(GL_BLEND)
+        gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        gl.glBindVertexArray(self.vao)
+
+        split = int(round(fb_height - content_h * scale))   # GL y of the seam
+        gl.glEnable(GL_SCISSOR_TEST)
+        gl.glScissor(0, split, fb_width, fb_height - split)
+        program.set_int("u_reflect", 0)
+        gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+        if mirror:
+            gl.glScissor(0, 0, fb_width, split)
+            program.set_int("u_reflect", 1)
+            gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+        gl.glDisable(GL_SCISSOR_TEST)
+        gl.glDisable(GL_BLEND)
+        gl.glBindVertexArray(0)
+
+        return True

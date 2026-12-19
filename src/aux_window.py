@@ -29,6 +29,7 @@ from pathlib import Path
 import math
 import cmath
 import ctypes
+from array import array
 import random
 import time
 from collections import deque
@@ -40,6 +41,7 @@ gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
 
 from melange.cursor_hider import FullscreenCursorHider
+from melange.mini_gl import MiniGLCanvas, wants_gl
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib, GdkPixbuf, GObject
 import cairo
 
@@ -312,6 +314,11 @@ def rainbow_run_level(key):
 # gain).
 SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
 
+# Spectral kinds that read only the mono mix, never the per-channel
+# samples (self.left / self.right): with only these open, the forwarder
+# skips building the left/right lists.
+MONO_ONLY_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall")
+
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
 # neighboring bins that a hard-edged buffer would otherwise cause).
@@ -437,6 +444,8 @@ def _gst_fft():
             lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
             lib.gst_fft_f32_fft.restype = None
             lib.gst_fft_f32_fft.argtypes = [ctypes.c_void_p] * 3
+            lib.gst_fft_f32_window.restype = None
+            lib.gst_fft_f32_window.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
 
             handle = lib.gst_fft_f32_new(FFT_SIZE, False)
 
@@ -445,6 +454,7 @@ def _gst_fft():
 
             _GST_FFT = (
                 lib.gst_fft_f32_fft,
+                lib.gst_fft_f32_window,
                 handle,
                 (ctypes.c_float * FFT_SIZE)(),
                 # FFT_SIZE / 2 + 1 complex results, as float pairs.
@@ -457,6 +467,9 @@ def _gst_fft():
     return _GST_FFT
 
 
+GST_FFT_WINDOW_HANN = 2
+
+
 def spectrum_magnitudes(buffer):
 
     if len(buffer) != FFT_SIZE:
@@ -464,18 +477,43 @@ def spectrum_magnitudes(buffer):
             f"spectrum_magnitudes expects exactly {FFT_SIZE} samples, got {len(buffer)}"
         )
 
-    windowed = [s * w for s, w in zip(buffer, _HANN_WINDOW)]
     fft = _gst_fft()
 
     if not fft:
-        return real_fft_magnitudes(windowed)
+        return real_fft_magnitudes([s * w for s, w in zip(buffer, _HANN_WINDOW)])
 
-    run, handle, time_data, freq_data = fft
-    time_data[:] = windowed
+    # Copy in one memmove and window in C: the per-sample Python loop
+    # and element-wise ctypes assignment were most of this function's
+    # cost. GStreamer's Hann is the periodic form (i / N rather than
+    # i / (N - 1)): at most 0.0012 off the Python window's values.
+    run, window, handle, time_data, freq_data = fft
+    samples = array("f", buffer)
+    ctypes.memmove(time_data, samples.buffer_info()[0], FFT_SIZE * 4)
+    window(handle, time_data, GST_FFT_WINDOW_HANN)
     run(handle, time_data, freq_data)
     pairs = freq_data[:FFT_SIZE]
 
     return list(map(math.hypot, pairs[0::2], pairs[1::2]))
+
+
+class SharedSpectrum:
+    """The FFT of the forwarder's shared mono buffer, computed the first
+    time a window asks for it after a new chunk. Chunks arrive ~43 times
+    a second and frames are drawn at most ~21 (and not at all while a
+    window is hidden), so computing it per chunk did twice the work."""
+
+    __slots__ = ("buffer", "_magnitudes")
+
+    def __init__(self, buffer):
+
+        self.buffer = buffer
+        self._magnitudes = None
+
+    def magnitudes(self):
+
+        if self._magnitudes is None:
+            self._magnitudes = spectrum_magnitudes(self.buffer)
+        return self._magnitudes
 
 
 class AuxVisualizerWindow(MiniVisualizerWindow):
@@ -749,7 +787,21 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # "nav-arrow-visible" fade-with-the-header behavior, as the
         # main window's on-canvas favorite/queue buttons (window.py).
         content_overlay = Gtk.Overlay()
-        content_overlay.set_child(self.drawing_area)
+
+        # GPU drawing (docs/mini-viz-gl-rewrite.md, opt-in for now): the
+        # GL canvas draws the visualizer underneath, and drawing_area
+        # stays on top for input, the cursor and the text labels - it
+        # only redraws when something changes, not per frame.
+        self.gl_canvas = None
+        self._gl_refresh_pending = False
+        if wants_gl(kind):
+            self.gl_canvas = MiniGLCanvas(self, self.gl_failed)
+            gl_stack = Gtk.Overlay()
+            gl_stack.set_child(self.gl_canvas)
+            gl_stack.add_overlay(self.drawing_area)
+            content_overlay.set_child(gl_stack)
+        else:
+            content_overlay.set_child(self.drawing_area)
 
         # Settings button at the right end of the title bar: opens the
         # settings dialog (open_settings_dialog), a bottom sheet on this
@@ -2447,7 +2499,51 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 return
             self.last_draw_queued = now
 
-        self.drawing_area.queue_draw()
+        self.queue_frame()
+
+    def queue_frame(self):
+        """Redraw the visualizer for new audio: only the GL canvas when
+        it's drawing, so the labels layer isn't re-rendered per frame."""
+
+        if self.gl_canvas is not None:
+            self.gl_canvas.queue_render()
+        else:
+            self.drawing_area.queue_draw()
+
+    def gl_failed(self):
+        """GL couldn't start: draw with Cairo instead, as before."""
+
+        if self.gl_canvas is not None:
+            self.gl_canvas.set_visible(False)
+            self.gl_canvas = None
+            self.drawing_area.queue_draw()
+        return False
+
+    def on_draw(self, area, cr, width, height):
+
+        if self.gl_canvas is None:
+            self.draw_with_colors(area, cr, width, height)
+            return
+
+        # Something changed (a setting, the theme, the size): the labels
+        # are drawn here, the visualizer itself by the GL canvas.
+        if self.show_labels:
+            label_height = height * 0.7 if self.mirror_reflection else height
+            self.draw_frequency_labels(cr, width, label_height)
+
+        # Redraw the GL side too, but after this paint: queueing it from
+        # inside a draw function stalls the window's frame clock (~1
+        # frame a second, measured headless).
+        if not self._gl_refresh_pending:
+            self._gl_refresh_pending = True
+            GLib.idle_add(self._refresh_gl_canvas)
+
+    def _refresh_gl_canvas(self):
+
+        self._gl_refresh_pending = False
+        if self.gl_canvas is not None:
+            self.gl_canvas.queue_render()
+        return False
 
 
     def current_magnitudes(self):
@@ -2456,7 +2552,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         locally from ``self.spectrum_buffer``."""
         shared = getattr(self, "_shared_magnitudes", None)
         if shared is not None:
-            return shared
+            return shared.magnitudes() if isinstance(shared, SharedSpectrum) else shared
         return spectrum_magnitudes(self.spectrum_buffer)
 
 
@@ -4508,6 +4604,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.spectrogram_color_ceiling,
             (lo.red, lo.green, lo.blue), (hi.red, hi.green, hi.blue),
         )
+
+    def spectrogram_lut_color(self, level):
+
+        if self.spectrogram_palette != "gradient":
+            return palette_color(self.spectrogram_palette, level)
+        return gradient_color(level, self.spectrogram_color_lo, self.spectrogram_color_hi)
 
     def spectrogram_pixel_table(self):
 

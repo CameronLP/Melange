@@ -31,6 +31,7 @@ settings persistence.
 """
 
 import colorsys
+import contextlib
 import json
 import math
 import time
@@ -1065,19 +1066,24 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
     def draw_with_colors(self, area, cr, width, height):
 
+        with self.effective_colors():
+            self.draw_kind(area, cr, width, height)
+
+    @contextlib.contextmanager
+    def effective_colors(self):
+        """Swap in the matched/reversed colors for one frame only, so
+        the saved settings and controls keep the user's own choices."""
+
         if self.color_sync <= 0 and not self.reverse_colors and self.color_mode != "gradient":
             self.color_signature = None
-            self.draw_kind(area, cr, width, height)
+            yield
             return
 
         prior_override = self._color_mode_override
-
-        # Swap in the matched/reversed colors for this frame only, so
-        # the saved settings and controls keep the user's own choices.
         saved = self.apply_effective_colors()
 
         try:
-            self.draw_kind(area, cr, width, height)
+            yield
         finally:
             self._color_mode_override = prior_override
             for name, value in saved.items():

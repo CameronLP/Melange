@@ -65,6 +65,7 @@ melange_sources = [
   'window.py',
   'kind_settings.py',
   'mini_viz_settings.py',
+  'mini_gl.py',
   'style.css'
 ]
 
