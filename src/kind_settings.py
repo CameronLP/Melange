@@ -763,122 +763,6 @@ def waterfall_settings() -> list:
     ]
 
 
-def pipes_settings() -> list:
-    return [
-        Group("Display", [
-            Scale(
-                attr="pipes_max_pipes",
-                title="Max Pipes",
-                min=1,
-                max=8,
-                step=1,
-            ),
-            Scale(
-                attr="pipes_base_width",
-                title="Tube Width",
-                min=1.0,
-                max=16.0,
-                step=0.5,
-                format_fn=format_px,
-            ),
-            Scale(
-                attr="pipes_speed_scale",
-                title="Speed",
-                min=0.25,
-                max=3.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Scale(
-                attr="pipes_reactivity",
-                title="Audio Reactivity",
-                min=0.0,
-                max=2.5,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Toggle(attr="pipes_fade_enabled", title="Fade on Reset"),
-            Scale(
-                attr="pipes_fade_seconds",
-                title="Fade Time",
-                min=0.0,
-                max=5.0,
-                step=0.1,
-                format_fn=lambda v: f"{v:.1f}s",
-                visible_when=lambda w: w.pipes_fade_enabled,
-                depends_on="pipes_fade_enabled",
-            ),
-            Toggle(
-                attr="pipes_auto_rotate",
-                title="Auto-Rotate",
-            ),
-            Scale(
-                attr="pipes_rotate_speed",
-                title="Rotate Speed",
-                min=1,
-                max=60,
-                step=1,
-                format_fn=format_dps,
-                visible_when=lambda w: w.pipes_auto_rotate,
-                depends_on="pipes_auto_rotate",
-            ),
-            Choice(
-                attr="pipes_rotate_direction",
-                title="Rotate Direction",
-                options=[(1, "Clockwise"), (-1, "Counter-Clockwise")],
-                visible_when=lambda w: w.pipes_auto_rotate,
-                depends_on="pipes_auto_rotate",
-            ),
-            Toggle(
-                attr="pipes_beats_enabled",
-                title="React to Beats",
-                subtitle="Spawn burst of pipes on beat",
-            ),
-            Scale(
-                attr="pipes_beat_sensitivity",
-                title="Beat Sensitivity",
-                min=1.05,
-                max=2.5,
-                step=0.05,
-                visible_when=lambda w: w.pipes_beats_enabled,
-                depends_on="pipes_beats_enabled",
-            ),
-            Toggle(
-                attr="pipes_beat_rotation_enabled",
-                title="Beat Rotation",
-                visible_when=lambda w: w.pipes_beats_enabled,
-                depends_on="pipes_beats_enabled",
-            ),
-            Toggle(
-                attr="pipes_beat_zoom_enabled",
-                title="Beat Zoom",
-                visible_when=lambda w: w.pipes_beats_enabled,
-                depends_on="pipes_beats_enabled",
-            ),
-            Toggle(
-                attr="pipes_pulse_width",
-                title="Pulse Width",
-                subtitle="Tube width reacts to audio",
-            ),
-            Toggle(attr="pipes_pulse_color", title="Pulse Color"),
-            Toggle(
-                attr="pipes_tube_shading",
-                title="Tube Shading",
-                subtitle="Pseudo-3D glossy highlight",
-            ),
-            Toggle(attr="pipes_show_grid", title="Show Grid"),
-        ]),
-        Group("Colors", [
-            Color(attr="pipes_band_colors", index=0, title="Bass Color"),
-            Color(attr="pipes_band_colors", index=1, title="Low Mid Color"),
-            Color(attr="pipes_band_colors", index=2, title="High Mid Color"),
-            Color(attr="pipes_band_colors", index=3, title="Treble Color"),
-        ]),
-        background_group(),
-        window_group(),
-    ]
-
-
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -893,7 +777,6 @@ KIND_REGISTRY = {
     "spectrum": spectrum_settings,
     "spectrogram": spectrogram_settings,
     "waterfall": waterfall_settings,
-    "pipes": pipes_settings,
 }
 
 # Attrs that persist per kind but have no descriptor row. This is the
@@ -902,8 +785,6 @@ KIND_REGISTRY = {
 HIDDEN_ATTRS = [
     # 3D camera state, changed by drag/scroll/reset-view, not a settings row.
     "waterfall_azimuth", "waterfall_elevation", "waterfall_pan_x", "waterfall_pan_y",
-    "pipes_azimuth", "pipes_elevation", "pipes_pan_x", "pipes_pan_y",
-    "pipes_zoom",
     # Window-level state without a descriptor row.
     "compact_mode",
     "view_hint_shown",

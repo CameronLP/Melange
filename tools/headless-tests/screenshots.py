@@ -37,7 +37,7 @@ RATE, CHUNK = 44100, 1024
 MINI_GRID = (
     ("spectrum", "vu", "vectorscope"),
     ("oscilloscope", "spectrogram", "xy"),
-    ("peak", "waterfall", "pipes"),
+    ("peak", "waterfall", "dvd"),
 )
 MINI_WIDTHS, MINI_HEIGHT, GAP = (440, 440, 280), 280, 12
 

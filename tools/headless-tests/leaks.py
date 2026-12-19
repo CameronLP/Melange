@@ -65,7 +65,6 @@ def draw(aw, w, h, prep=True):
     if prep:
         aw.last_spectrogram_frame_time = 0.0
         aw.last_waterfall_frame_time = 0.0
-        aw.last_pipes_band_frame_time = 0.0
     aw.on_draw(aw.drawing_area, cr, w, h)
 
 def phase(name, fn):

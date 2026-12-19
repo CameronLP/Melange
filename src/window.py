@@ -84,7 +84,6 @@ AUX_WINDOW_ACTIONS = {
     "spectrogram": "show-spectrogram",
     "waterfall": "show-waterfall",
     "dvd": "show-dvd-bounce",
-    "pipes": "show-pipes",
 }
 
 Gst.init(None)
@@ -188,6 +187,12 @@ MICROPHONE_SOURCE = "mic"
 # 44.1kHz stereo S16. Anything older is dropped - the visualizers only
 # care about recent audio, and the JS PCM queue only keeps 50ms anyway.
 MAX_PENDING_AUDIO_BYTES = 44100 * 4 // 4
+
+# Silence gate: audio whose peak stays at or below SILENCE_PEAK (of
+# 32767, about -78 dBFS: digital silence, allowing for dither) for
+# SILENCE_HOLD_SECONDS stops reaching the mini visualizers.
+SILENCE_PEAK = 4
+SILENCE_HOLD_SECONDS = 3.0
 
 @Gtk.Template(resource_path="/com/cameronlp/Melange/window.ui")
 class MelangeWindow(Adw.ApplicationWindow):
@@ -702,6 +707,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         # Rolling FFT_SIZE mono buffer (deque: no per-chunk list copy -
         # see forward_audio_to_aux_windows).
         self.shared_spectrum_buffer = deque(maxlen=FFT_SIZE)
+        # Silence gate (see forward_audio_to_aux_windows): when the
+        # current run of digital silence started, or None.
+        self.silence_since = None
+        self.mini_draw_in_silence = False
         self.shared_magnitudes = None
         self.current_preset_name = None
         self.current_playlist_name = None
@@ -1358,7 +1367,7 @@ class MelangeWindow(Adw.ApplicationWindow):
     # stays fully visible/reachable, regardless of the configured
     # opacity level. Instant by default (transparency_fade_ms == 0) -
     # only steps through a GLib timer, same repeating-timeout shape as
-    # the DVD/Pipes tick timers, when a duration is actually set.
+    # the DVD tick timer, when a duration is actually set.
     def animate_opacity(self, target):
 
         if self.opacity_fade_timer:
@@ -2902,11 +2911,29 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         samples = array.array("h")
         samples.frombytes(data)
+
+        # Silence gate: after SILENCE_HOLD_SECONDS of digital silence the
+        # mini visualizers stop getting audio, so they hold their last
+        # frame and nothing is computed for them until sound comes back
+        # (Preferences > Mini Visualizers > Keep Drawing During Silence).
+        peak = max(max(samples), -min(samples)) if samples else 0
+        now = time.monotonic()
+        if peak > SILENCE_PEAK:
+            self.silence_since = None
+        elif self.silence_since is None:
+            self.silence_since = now
+        if (
+            not self.mini_draw_in_silence
+            and self.silence_since is not None
+            and now - self.silence_since >= SILENCE_HOLD_SECONDS
+        ):
+            return False
+
         even, odd = samples[0::2], samples[1::2]
         windows = self.aux_windows.values()
 
         # Per-channel floats only when an open window reads them (meters,
-        # scopes, DVD, Pipes, or any window with its own gain); Spectrum,
+        # scopes, DVD, or any window with its own gain); Spectrum,
         # Spectrogram and Waterfall use only the mono mix.
         if any(w.kind not in MONO_ONLY_AUX_KINDS or w.gain != 1.0 for w in windows):
             left = [s * (1 / 32768.0) for s in even]
@@ -4334,6 +4361,9 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.main_bg_plain_dropdown.set_selected(saved["sync_mini_bg_plain"])
         if "sync_mini_bg_apply" in saved and hasattr(self, "bg_apply_row"):
             self.bg_apply_row.set_active(bool(saved["sync_mini_bg_apply"]))
+
+        if "mini_draw_in_silence" in saved and hasattr(self, "mini_draw_in_silence_row"):
+            self.mini_draw_in_silence_row.set_active(bool(saved["mini_draw_in_silence"]))
         self._update_main_bg_style_visibility()
 
         if "now_playing_art_override" in saved:
@@ -4401,6 +4431,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             "sync_mini_bg_plain": self.main_bg_plain_dropdown.get_selected() if hasattr(self, "main_bg_plain_dropdown") else 0,
             "sync_mini_bg_apply": self.bg_apply_row.get_active() if hasattr(self, "bg_apply_row") else False,
             "color_sample_interval": self.color_sample_interval,
+            "mini_draw_in_silence": self.mini_draw_in_silence,
             "now_playing_art_override": self.now_playing_art_override_path,
         }
 
@@ -5056,7 +5087,6 @@ class MelangeWindow(Adw.ApplicationWindow):
         )),
         ("Fun", (
             ("DVD Bounce", "show-dvd-bounce"),
-            ("Pipes", "show-pipes"),
         )),
     )
 
@@ -5161,6 +5191,20 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         page.add(color_group)
 
+        silence_group = Adw.PreferencesGroup(title="Silence")
+        silence_row = self.build_toggle_row(
+            "Keep Drawing During Silence",
+            False,
+            self.on_mini_draw_in_silence_changed,
+            store_as="mini_draw_in_silence_row",
+        )
+        silence_row.set_subtitle(
+            "When off, mini visualizers hold their last frame after 3 seconds "
+            "of silence, to save power"
+        )
+        silence_group.add(silence_row)
+        page.add(silence_group)
+
         reset_group = Adw.PreferencesGroup()
         reset_button = Gtk.Button(label="Reset All Mini Visualizers…", halign=Gtk.Align.CENTER)
         reset_button.add_css_class("pill")
@@ -5170,6 +5214,11 @@ class MelangeWindow(Adw.ApplicationWindow):
         page.add(reset_group)
 
         return page
+
+    def on_mini_draw_in_silence_changed(self, enabled):
+
+        self.mini_draw_in_silence = bool(enabled)
+        self.schedule_settings_save()
 
     # --- resets --------------------------------------------------------------
 

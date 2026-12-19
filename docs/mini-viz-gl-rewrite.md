@@ -101,6 +101,8 @@ viewport and a fade, not an offscreen group.
 - [x] Phase 2: Oscilloscope on GL (below)
 - [x] Phase 2: X-Y Scope on GL (below)
 - [x] Phase 2: Vector Scope on GL (below)
+- [x] Pipes removed
+- [x] Silence gate: mini visualizers hold their last frame after 3 s of digital silence (peak ≤ 4/32767); Preferences › Mini Visualizers › Keep Drawing During Silence turns it off
 - [x] GL is the default for Spectrum, Spectrogram, Waterfall, Oscilloscope, X-Y and Vector Scope (`MELANGE_MINI_RENDERER=cairo` or `"mini_renderer": "cairo"` in settings.json goes back to Cairo; a window whose GL context fails falls back by itself)
 - [x] VU, Peak and DVD stay on Cairo: VU and Peak cost 2.1–2.3% of a core with Cairo, below a GL window's ~3% floor (GTK's frame work plus a context per window); DVD is 5.2%. So "delete the Cairo drawing code" (phase 4) is dropped: the Cairo layer stays for text labels anyway
 
