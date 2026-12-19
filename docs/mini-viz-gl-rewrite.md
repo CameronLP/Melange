@@ -95,4 +95,43 @@ viewport and a fade, not an offscreen group.
 ## Status
 
 - [x] Plan (this doc)
-- [ ] Phase 1 spike: Spectrum + Spectrogram on GL, measured
+- [x] Phase 1 spike: Spectrum + Spectrogram on GL, measured (below)
+- [ ] Cut the fixed per-frame floor (see Spike results) before phase 2
+
+## Spike results (2026-12-19)
+
+`tools/headless-tests/glspike.py`, headless mutter on the real GPU
+(Mesa Iris Xe), main visualizer off, one 520×360 window, CPU above a
+no-window baseline, rounds ordered cairo/gl/gl/cairo and averaged:
+
+| Case | Cairo | GL | Picture diff (mean, 0–255) |
+|---|---|---|---|
+| Spectrum LED (default) | 14.0% | 7.3% | 1.8 |
+| LED, gradient + peak hold, 48 bars | 19.3% | 7.0% | 1.3 |
+| LED, classic, outline hold | 12.8% | 6.7% | 1.9 |
+| Smooth, gradient, mirror, hold | 10.6% | 6.3% | 1.4 |
+| Spectrogram | 5.2% | 6.6% | 2.9 |
+| Spectrogram, vertical, mirror | 5.6% | 5.1% | 1.8 |
+
+The pictures match. The drawing itself got ~5× cheaper (cProfile, 6 s:
+`render_spectrum_led` 5.6% of a core vs `on_render` 1.2%), but GL lands
+on a **~6–7% floor whatever it draws**, so the window as a whole is
+only ~2× cheaper for Spectrum and no cheaper for Spectrogram (already a
+cached image). The floor, from the same profile:
+
+- **Audio path, ~3.7%:** `forward_audio_to_aux_windows` builds left,
+  right and mono as Python lists per 1024-sample chunk, and runs the FFT
+  per chunk (~43/s) though frames only need it ~21/s.
+- **GTK's frame, ~3.6%:** main-loop iteration time outside Python
+  (layout, snapshot, handing the GL texture to the renderer).
+
+The audio path is shared by all open windows, so it's paid once however
+many are open; per extra window GL costs ~1–4% vs Cairo's 5–19%. Next:
+FFT only when a frame needs it, and the int16→float/mono conversion out
+of Python (a mono branch in the GStreamer capture pipeline), then
+re-measure.
+
+Found on the way: in GTK 4.20 a GLArea needs `queue_render()` (plain
+`queue_draw()` doesn't re-render), and queueing it from inside another
+widget's draw function stalls the window's frame clock to ~1 frame/s,
+so the labels layer defers it to an idle callback.

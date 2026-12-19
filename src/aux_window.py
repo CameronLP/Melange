@@ -40,6 +40,7 @@ gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
 
 from melange.cursor_hider import FullscreenCursorHider
+from melange.mini_gl import MiniGLCanvas, wants_gl
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib, GdkPixbuf, GObject
 import cairo
 
@@ -749,7 +750,21 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # "nav-arrow-visible" fade-with-the-header behavior, as the
         # main window's on-canvas favorite/queue buttons (window.py).
         content_overlay = Gtk.Overlay()
-        content_overlay.set_child(self.drawing_area)
+
+        # GPU drawing (docs/mini-viz-gl-rewrite.md, opt-in for now): the
+        # GL canvas draws the visualizer underneath, and drawing_area
+        # stays on top for input, the cursor and the text labels - it
+        # only redraws when something changes, not per frame.
+        self.gl_canvas = None
+        self._gl_refresh_pending = False
+        if wants_gl(kind):
+            self.gl_canvas = MiniGLCanvas(self, self.gl_failed)
+            gl_stack = Gtk.Overlay()
+            gl_stack.set_child(self.gl_canvas)
+            gl_stack.add_overlay(self.drawing_area)
+            content_overlay.set_child(gl_stack)
+        else:
+            content_overlay.set_child(self.drawing_area)
 
         # Settings button at the right end of the title bar: opens the
         # settings dialog (open_settings_dialog), a bottom sheet on this
@@ -2447,7 +2462,51 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                 return
             self.last_draw_queued = now
 
-        self.drawing_area.queue_draw()
+        self.queue_frame()
+
+    def queue_frame(self):
+        """Redraw the visualizer for new audio: only the GL canvas when
+        it's drawing, so the labels layer isn't re-rendered per frame."""
+
+        if self.gl_canvas is not None:
+            self.gl_canvas.queue_render()
+        else:
+            self.drawing_area.queue_draw()
+
+    def gl_failed(self):
+        """GL couldn't start: draw with Cairo instead, as before."""
+
+        if self.gl_canvas is not None:
+            self.gl_canvas.set_visible(False)
+            self.gl_canvas = None
+            self.drawing_area.queue_draw()
+        return False
+
+    def on_draw(self, area, cr, width, height):
+
+        if self.gl_canvas is None:
+            self.draw_with_colors(area, cr, width, height)
+            return
+
+        # Something changed (a setting, the theme, the size): the labels
+        # are drawn here, the visualizer itself by the GL canvas.
+        if self.show_labels:
+            label_height = height * 0.7 if self.mirror_reflection else height
+            self.draw_frequency_labels(cr, width, label_height)
+
+        # Redraw the GL side too, but after this paint: queueing it from
+        # inside a draw function stalls the window's frame clock (~1
+        # frame a second, measured headless).
+        if not self._gl_refresh_pending:
+            self._gl_refresh_pending = True
+            GLib.idle_add(self._refresh_gl_canvas)
+
+    def _refresh_gl_canvas(self):
+
+        self._gl_refresh_pending = False
+        if self.gl_canvas is not None:
+            self.gl_canvas.queue_render()
+        return False
 
 
     def current_magnitudes(self):
@@ -4508,6 +4567,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.spectrogram_color_ceiling,
             (lo.red, lo.green, lo.blue), (hi.red, hi.green, hi.blue),
         )
+
+    def spectrogram_lut_color(self, level):
+
+        if self.spectrogram_palette != "gradient":
+            return palette_color(self.spectrogram_palette, level)
+        return gradient_color(level, self.spectrogram_color_lo, self.spectrogram_color_hi)
 
     def spectrogram_pixel_table(self):
 
