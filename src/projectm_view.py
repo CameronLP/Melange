@@ -26,6 +26,7 @@ problems worked around below.
 """
 
 import array
+import math
 import ctypes
 import locale
 import os
@@ -393,6 +394,14 @@ class ProjectMView(Gtk.GLArea):
         # Settings (Preferences > Audio / Playback / Rendering); applied
         # when the projectM instance exists, see apply_settings.
         self.sensitivity = 1.0
+        # Reactivity: 1.0 = as captured. Above 1 each frame's audio is
+        # pushed further from the recent average loudness (louder when
+        # louder, quieter when quieter), so presets' bass/mid/treb -
+        # which projectM measures against a long-term average - swing
+        # more. projectm_set_beat_sensitivity would be the obvious
+        # knob, but libprojectM 4.1 stores it and never reads it.
+        self.reactivity = 1.0
+        self.loudness_average = 0.0
         self.mesh_size = (48, 36)
         self.frame_rate_cap = 60         # 0 = every frame the display shows
         self.render_scale = 1.0
@@ -1100,6 +1109,10 @@ class ProjectMView(Gtk.GLArea):
 
         self.sensitivity = max(0.0, float(gain))
 
+    def set_reactivity(self, reactivity):
+
+        self.reactivity = min(3.0, max(0.25, float(reactivity)))
+
     def set_mesh_size(self, width):
 
         # Same 4:3 shape the Mesh Size setting always used.
@@ -1145,18 +1158,47 @@ class ProjectMView(Gtk.GLArea):
             GLib.idle_add(lambda: (self.on_beat(), False)[1])
 
     def scaled_audio(self, data):
+        """data with Sensitivity and Reactivity applied (S16 stereo)."""
 
-        # Sensitivity: scale the S16 samples before projectM sees them.
-        if self.sensitivity == 1.0:
+        if self.sensitivity == 1.0 and self.reactivity == 1.0:
             return data
 
         samples = array.array("h")
         samples.frombytes(data[:len(data) - len(data) % 2])
-        gain = self.sensitivity
+        if not samples:
+            return data
 
-        return array.array("h", (
-            max(-32768, min(32767, int(sample * gain))) for sample in samples
-        )).tobytes()
+        gain = self.sensitivity * self.reactivity_gain(samples)
+        if gain == 1.0:
+            return samples.tobytes()
+
+        if max(samples) * gain > 32767 or min(samples) * gain < -32768:
+            scaled = (max(-32768, min(32767, int(s * gain))) for s in samples)
+        else:
+            scaled = map(int, map(gain.__mul__, samples))
+
+        return array.array("h", scaled).tobytes()
+
+    def reactivity_gain(self, samples):
+        """Gain for this frame's audio: (loudness / recent average)
+        to the power (reactivity - 1), so 1.0 changes nothing."""
+
+        rms = math.sqrt(math.sumprod(samples, samples) / len(samples))
+
+        # About a 2 s average at ~735 frames a chunk (60 fps), less
+        # often at lower frame rates - close enough.
+        seconds = len(samples) / 2 / 44100
+        weight = min(1.0, seconds / 2.0)
+        if self.loudness_average <= 0.0:
+            self.loudness_average = rms
+        else:
+            self.loudness_average += (rms - self.loudness_average) * weight
+
+        if self.reactivity == 1.0 or self.loudness_average < 30.0 or rms < 1.0:
+            return 1.0
+
+        ratio = rms / self.loudness_average
+        return min(6.0, max(0.15, ratio ** (self.reactivity - 1.0)))
 
     # --- audio ----------------------------------------------------------
 
