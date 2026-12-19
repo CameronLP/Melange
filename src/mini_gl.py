@@ -173,7 +173,8 @@ _renderer_choice = None
 
 def mini_renderer():
     """"gl" or "cairo": MELANGE_MINI_RENDERER, else settings.json's
-    hidden "mini_renderer" key, else "cairo". Read once."""
+    hidden "mini_renderer" key, else "gl". Read once. Either way a
+    window whose GL context fails draws with Cairo."""
 
     global _renderer_choice
 
@@ -185,7 +186,7 @@ def mini_renderer():
                 choice = json.loads(path.read_text()).get("mini_renderer")
             except (OSError, ValueError, AttributeError):
                 choice = None
-        _renderer_choice = "gl" if choice == "gl" else "cairo"
+        _renderer_choice = "cairo" if choice == "cairo" else "gl"
 
     return _renderer_choice
 

@@ -9,6 +9,9 @@ import cairo
 OUT = os.environ["OUT_DIR"]
 GLib.get_user_config_dir = lambda: f"{OUT}/config"
 Gio.Resource.load("/app/share/melange/melange.gresource")._register()
+# These checks draw through the Cairo code path (GL is the default).
+if not os.environ.get("MELANGE_MINI_RENDERER"):
+    os.environ["MELANGE_MINI_RENDERER"] = "cairo"
 from melange.main import MelangeApplication
 from melange import aux_window as A
 from melange.window import MAX_PENDING_AUDIO_BYTES
