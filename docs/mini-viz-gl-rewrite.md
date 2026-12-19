@@ -98,7 +98,8 @@ viewport and a fade, not an offscreen group.
 - [x] Phase 1 spike: Spectrum + Spectrogram on GL, measured (below)
 - [x] Cut the fixed per-frame floor (see Spike results) before phase 2
 - [x] Phase 2: Waterfall on GL, Terrain merged into it (below)
-- [ ] Phase 2: Oscilloscope, X-Y, Vector Scope, VU, Peak, DVD
+- [x] Phase 2: Oscilloscope on GL (below)
+- [ ] Phase 2: X-Y, Vector Scope, VU, Peak, DVD
 
 ## Spike results (2026-12-19)
 
@@ -202,3 +203,25 @@ In the auto-rotate case, the extra cost on GL is the axes layer, which
 is redrawn on every frame while the view turns. Screenshots match the
 Cairo version: the differences are the moment the audio was sampled
 and the angle under auto-rotate.
+
+## Oscilloscope on GL (2026-12-19)
+
+- `OscilloscopeRenderer`: one full-window pass draws the two panels
+  (the faint fill and the centre line). Then each trace is one quad
+  per pair of neighbouring samples, built in the vertex shader from a
+  2048 × 2 R32F samples texture. The fragment shader antialiases by
+  distance to the segment, which also rounds the joins. Colours use
+  the palette LUT at Cairo's 64 run steps, either along the trace or
+  by amplitude. The trigger search and Time Base slicing are unchanged
+  (Python, same functions).
+- The L/R labels are drawn by the Cairo layer above.
+- Cairo drew the R panel's centre line at the L trace's width
+  (leftover line-width state); GL draws both at 2 px.
+
+| Case | Cairo | GL |
+|---|---|---|
+| Defaults (solid) | 10.8% | 3.0% |
+| Plasma along the trace, 2.5 px | 9.1% | 3.0% |
+| Fire by amplitude, 5 px, 2048 samples, no trigger | 33.3% | 3.1% |
+
+Drawn from identical frozen samples, the Cairo and GL pictures match.

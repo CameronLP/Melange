@@ -115,6 +115,13 @@ CASES = [
                                           "waterfall_show_axes": True, "waterfall_palette": "fire"}),
     ("waterfall-tall-rotate", "waterfall", {"waterfall_auto_rotate": True, "waterfall_height_scale": 1.5,
                                             "waterfall_textured": False, "waterfall_show_axes": True}),
+    ("oscilloscope", "oscilloscope", {}),
+    ("oscilloscope-gradient", "oscilloscope", {"color_style": "gradient", "line_gradient": "plasma",
+                                               "scope_line_width": 2.5}),
+    ("oscilloscope-amplitude-wide", "oscilloscope", {"color_style": "gradient", "line_gradient": "fire",
+                                                     "scope_gradient_direction": "vertical",
+                                                     "scope_line_width": 5.0, "scope_time_base": 2048,
+                                                     "scope_trigger": False}),
 ]
 # GLSPIKE_CASES=waterfall,bars runs only the cases whose names start with those.
 if os.environ.get("GLSPIKE_CASES"):
