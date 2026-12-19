@@ -49,10 +49,18 @@ GL_BLEND = 0x0BE2
 GL_SCISSOR_TEST = 0x0C11
 GL_ONE = 1
 GL_ONE_MINUS_SRC_ALPHA = 0x0303
+GL_ZERO = 0
 GL_TRIANGLES = 0x0004
 GL_DEPTH_BUFFER_BIT = 0x0100
 GL_DEPTH_TEST = 0x0B71
 GL_LESS = 0x0201
+GL_FRAMEBUFFER = 0x8D40
+GL_COLOR_ATTACHMENT0 = 0x8CE0
+GL_FRAMEBUFFER_COMPLETE = 0x8CD5
+GL_DRAW_FRAMEBUFFER_BINDING = 0x8CA6
+GL_FUNC_ADD = 0x8006
+GL_MAX = 0x8008
+GL_LINEAR = 0x2601
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE0 = 0x84C0
 GL_TEXTURE_MIN_FILTER = 0x2801
@@ -132,6 +140,13 @@ def _load_gl():
         "glUniform4f": [c_int, c_float, c_float, c_float, c_float],
         "glDrawArrays": [c_uint, c_int, c_int],
         "glDepthFunc": [c_uint],
+        "glGenFramebuffers": [c_int, ctypes.POINTER(c_uint)],
+        "glDeleteFramebuffers": [c_int, ctypes.POINTER(c_uint)],
+        "glBindFramebuffer": [c_uint, c_uint],
+        "glFramebufferTexture2D": [c_uint, c_uint, c_uint, c_uint, c_int],
+        "glCheckFramebufferStatus": [c_uint],
+        "glBlendEquation": [c_uint],
+        "glViewport": [c_int] * 4,
     }
 
     try:
@@ -144,13 +159,14 @@ def _load_gl():
     gl.glCreateShader.restype = c_uint
     gl.glCreateProgram.restype = c_uint
     gl.glGetUniformLocation.restype = c_int
+    gl.glCheckFramebufferStatus.restype = c_uint
 
     _gl = gl
     return gl
 
 
 # Kinds with a GL renderer so far (phase 1 of the plan).
-GL_KINDS = ("spectrum", "spectrogram", "waterfall", "oscilloscope")
+GL_KINDS = ("spectrum", "spectrogram", "waterfall", "oscilloscope", "xy", "vectorscope")
 
 _renderer_choice = None
 
@@ -599,6 +615,57 @@ class _Texture:
 
         tex = ctypes.c_uint(self.id)
         self.gl.glDeleteTextures(1, ctypes.byref(tex))
+
+
+class _Target:
+    """An offscreen RGBA8 colour buffer, resized to the frame on use."""
+
+    def __init__(self, gl):
+
+        self.gl = gl
+        self.texture = _Texture(gl, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)
+        fbo = ctypes.c_uint()
+        gl.glGenFramebuffers(1, ctypes.byref(fbo))
+        self.fbo = fbo.value
+        self.size = None
+        self.fresh = False      # (re)allocated by the last begin()
+
+    def begin(self, width, height, clear=True):
+        """Draw into it (returns the framebuffer to go back to)."""
+
+        gl = self.gl
+        previous = ctypes.c_int()
+        gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, ctypes.byref(previous))
+        if self.size != (width, height):
+            self.texture.upload(width, height, None)
+            gl.glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
+            gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self.texture.id, 0)
+            if gl.glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE:
+                gl.glBindFramebuffer(GL_FRAMEBUFFER, previous.value)
+                raise RuntimeError("offscreen framebuffer incomplete")
+            self.size = (width, height)
+            clear = True
+            self.fresh = True
+        else:
+            self.fresh = False
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
+        gl.glViewport(0, 0, width, height)
+        if clear:
+            gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+            gl.glClear(GL_COLOR_BUFFER_BIT)
+        return previous.value
+
+    def end(self, previous):
+
+        gl = self.gl
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, previous)
+        gl.glViewport(0, 0, *self.size)
+
+    def delete(self):
+
+        fbo = ctypes.c_uint(self.fbo)
+        self.gl.glDeleteFramebuffers(1, ctypes.byref(fbo))
+        self.texture.delete()
 
 
 def _pointer(data):
@@ -1147,11 +1214,483 @@ class OscilloscopeRenderer(_Renderer):
         self.samples.delete()
 
 
+# X-Y Scope: a crosshair (with labels on) in one full-window pass; the
+# trace (straight, or Catmull-Rom curves tessellated in the vertex
+# shader) drawn as antialiased segment quads into an offscreen buffer
+# with MAX blending - Cairo stroked it as one path, so where it crosses
+# itself it doesn't get brighter - then laid over at 85%.
+XY_AXES_SHADER = """
+uniform vec4 u_box;         // x, y, w, h of the (letterboxed) square
+uniform vec4 u_axis;        // straight alpha
+
+vec4 content(vec2 p) {
+    vec2 c = u_box.xy + u_box.zw * 0.5;
+    float v = box(p, vec2(c.x - 0.5, u_box.y), vec2(c.x + 0.5, u_box.y + u_box.w));
+    float h = box(p, vec2(u_box.x, c.y - 0.5), vec2(u_box.x + u_box.z, c.y + 0.5));
+    float a = max(v, h) * u_axis.a;
+    return vec4(u_axis.rgb * a, a);
+}
+"""
+
+XY_TRACE_VERTEX = """
+uniform sampler2D u_samples;  // R32F, n x 2 (row 0 L, row 1 R)
+uniform int u_count;
+uniform int u_curved;
+uniform int u_sub;            // sub-segments per curve segment
+uniform int u_gonio;
+uniform vec2 u_size;
+uniform vec4 u_view;          // cx, cy, scale x, scale y
+uniform float u_half_width;
+uniform float u_scale;
+flat out vec2 v_a;
+flat out vec2 v_b;
+flat out float v_level;
+out vec2 v_p;
+
+const float STEPS = 64.0;
+
+vec2 pt(int i) {
+    i = clamp(i, 0, u_count - 1);
+    float l = texelFetch(u_samples, ivec2(i, 0), 0).r;
+    float r = texelFetch(u_samples, ivec2(i, 1), 0).r;
+    if (u_gonio == 1) {
+        float k = 0.70710678;
+        return vec2(u_view.x + (l - r) * k * u_view.z, u_view.y - (l + r) * k * u_view.w);
+    }
+    return vec2(u_view.x + l * u_view.z, u_view.y - r * u_view.w);
+}
+
+vec2 bezier(vec2 p1, vec2 c1, vec2 c2, vec2 p2, float t) {
+    float u = 1.0 - t;
+    return u * u * u * p1 + 3.0 * u * u * t * c1 + 3.0 * u * t * t * c2 + t * t * t * p2;
+}
+
+void main() {
+    int quad = gl_VertexID / 6;
+    int corner = gl_VertexID - quad * 6;
+    int seg = quad / u_sub;
+    int sub = quad - seg * u_sub;
+    vec2 p1 = pt(seg);
+    vec2 p2 = pt(seg + 1);
+    float t0 = float(sub) / float(u_sub);
+    float t1 = float(sub + 1) / float(u_sub);
+    if (u_curved == 1 && u_count > 2) {
+        vec2 p0 = pt(seg - 1);
+        vec2 p3 = pt(seg + 2);
+        vec2 c1 = p1 + (p2 - p0) / 6.0;
+        vec2 c2 = p2 - (p3 - p1) / 6.0;
+        v_a = bezier(p1, c1, c2, p2, t0);
+        v_b = bezier(p1, c1, c2, p2, t1);
+        v_level = float(seg * int(STEPS) / max(1, u_count - 2)) / STEPS;
+    } else {
+        v_a = mix(p1, p2, t0);
+        v_b = mix(p1, p2, t1);
+        v_level = float((seg + 1) * int(STEPS) / max(1, u_count - 1)) / STEPS;
+    }
+
+    float r = u_half_width + 1.0 / u_scale;
+    vec2 d = v_b - v_a;
+    float len = length(d);
+    vec2 t = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+    vec2 n = vec2(-t.y, t.x);
+    vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+                              vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+    vec2 c = corners[corner];
+    vec2 p = (c.x < 0.0 ? v_a - t * r : v_b + t * r) + n * (c.y * r);
+    v_p = p;
+    gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
+}
+"""
+
+# The same segment fragment shader as the Oscilloscope's.
+XY_TRACE_SHADER = SCOPE_TRACE_SHADER
+
+COMPOSITE_SHADER = """
+uniform sampler2D u_layer;
+uniform float u_opacity;
+
+vec4 content(vec2 p) {
+    return texelFetch(u_layer, ivec2(gl_FragCoord.xy), 0) * u_opacity;
+}
+"""
+
+
+class XYRenderer(_Renderer):
+
+    COLUMNS = 4096
+    CURVE_STEPS = 6
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, XY_TRACE_SHADER, vertex=XY_TRACE_VERTEX, common="")
+        self.axes = _Program(gl, use_es, XY_AXES_SHADER)
+        self.composite = _Program(gl, use_es, COMPOSITE_SHADER)
+        self.samples = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+        self.samples.upload(self.COLUMNS, 2, _floats([], self.COLUMNS * 2))
+        self.layer = _Target(gl)
+        self.count = 0
+
+    def prepare(self, win, width, height):
+
+        count = min(len(win.left), len(win.right))
+        points = win.xy_points if 1 < win.xy_points < count else count
+        points = min(points, self.COLUMNS)
+        if points and points < count:
+            # Evenly spaced, ending on the last sample (as the Cairo
+            # version picks them).
+            step = (count - 1) / max(1, points - 1)
+            indices = [round(i * step) for i in range(points)]
+            left = [win.left[i] for i in indices]
+            right = [win.right[i] for i in indices]
+        else:
+            left, right = win.left[:count], win.right[:count]
+        self.count = len(left)
+        if self.count >= 2:
+            self.samples.upload_region(0, 0, self.count, 1, _floats(left, self.count))
+            self.samples.upload_region(0, 1, self.count, 1, _floats(right, self.count))
+
+        if win.maintain_aspect_ratio:
+            side = min(width, height)
+            box = ((width - side) / 2, (height - side) / 2, side, side)
+        else:
+            box = (0, 0, width, height)
+        base = min(box[2], box[3]) / 2 - 8
+        self.box = box
+        self.show_axes = win.show_labels
+        self.axis = win.canvas_foreground_rgba(0.15)
+
+        solid = win.color_mode in ("solid", "classic")
+        if not solid:
+            key = ("xy", win.color_mode, win.reverse_colors, win.color_signature, _main_version())
+            if key != self.lut_key:
+                self.upload_lut(key, [[win.mode_color(i / 255) for i in range(256)]])
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.samples.bind(1)
+        p.set_int("u_samples", 1)
+        p.set_int("u_count", self.count)
+        p.set_int("u_curved", 1 if win.xy_curved else 0)
+        p.set_int("u_sub", self.CURVE_STEPS if win.xy_curved and self.count > 2 else 1)
+        p.set_int("u_gonio", 1 if win.xy_goniometer else 0)
+        p.set("u_size", width, height)
+        p.set("u_view", box[0] + box[2] / 2, box[1] + box[3] / 2,
+              base * win.scope_scale_x, base * win.scope_scale_y)
+        p.set("u_half_width", win.xy_line_width / 2)
+        p.set_int("u_color_mode", 0 if solid else 1)
+        p.set("u_color", win.color.red, win.color.green, win.color.blue)
+        self.sub = self.CURVE_STEPS if win.xy_curved and self.count > 2 else 1
+
+    def _full_window(self, program, width, height, scale):
+
+        program.set("u_size", width, height)
+        program.set("u_scale", scale)
+        program.set("u_content_h", height)
+        program.set_int("u_reflect", 0)
+        program.set_int("u_lut", 0)
+        self.gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+    def draw(self, canvas, width, height, scale):
+
+        gl = self.gl
+        gl.glEnable(GL_BLEND)
+        gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+
+        if self.show_axes:
+            gl.glUseProgram(self.axes.id)
+            self.axes.set("u_box", *self.box)
+            self.axes.set("u_axis", *self.axis)
+            self._full_window(self.axes, width, height, scale)
+
+        if self.count >= 2:
+            viewport = (ctypes.c_int * 4)()
+            gl.glGetIntegerv(GL_VIEWPORT, viewport)
+            previous = self.layer.begin(viewport[2], viewport[3])
+            gl.glBlendEquation(GL_MAX)
+            gl.glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE)
+            p = self.program
+            gl.glUseProgram(p.id)
+            p.set("u_scale", scale)
+            gl.glDrawArrays(GL_TRIANGLES, 0, (self.count - 1) * self.sub * 6)
+            self.layer.end(previous)
+            gl.glBlendEquation(GL_FUNC_ADD)
+            gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+
+            gl.glUseProgram(self.composite.id)
+            self.layer.texture.bind(2)
+            self.composite.set_int("u_layer", 2)
+            self.composite.set("u_opacity", 0.85)
+            self._full_window(self.composite, width, height, scale)
+
+        gl.glDisable(GL_BLEND)
+
+    def delete(self):
+
+        super().delete()
+        self.axes.delete()
+        self.composite.delete()
+        self.samples.delete()
+        self.layer.delete()
+
+
+# Vector Scope: a phosphor trail kept in an offscreen buffer. Each
+# frame it fades toward the background (Persistence), the new dots go
+# on through a MAX-blended layer at 85% (Cairo filled them as one path,
+# so overlapping dots didn't add up), and the trail is laid on the
+# window with the axes and full-scale diamond over it.
+VECTOR_FADE_SHADER = """
+uniform vec4 u_fade;        // premultiplied colour to lay over
+
+vec4 content(vec2 p) {
+    return u_fade;
+}
+"""
+
+VECTOR_DOTS_VERTEX = """
+uniform sampler2D u_samples;  // R32F, n x 2 (row 0 L, row 1 R)
+uniform int u_count;
+uniform vec2 u_size;
+uniform vec4 u_view;          // cx, cy, scale x, scale y
+uniform float u_half_dot;
+uniform float u_scale;
+flat out vec2 v_centre;
+flat out float v_level;
+out vec2 v_p;
+
+void main() {
+    int i = gl_VertexID / 6;
+    int corner = gl_VertexID - i * 6;
+    float l = texelFetch(u_samples, ivec2(i, 0), 0).r;
+    float r = texelFetch(u_samples, ivec2(i, 1), 0).r;
+    float mid = (l + r) * 0.70710678;
+    float side = (l - r) * 0.70710678;
+    v_centre = vec2(u_view.x + side * u_view.z, u_view.y - mid * u_view.w);
+    v_level = float(i * 64 / max(1, u_count - 1)) / 64.0;
+    vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+                              vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+    vec2 p = v_centre + corners[corner] * (u_half_dot + 1.0 / u_scale);
+    v_p = p;
+    gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
+}
+"""
+
+VECTOR_DOTS_SHADER = """
+uniform sampler2D u_lut;
+uniform int u_color_mode;
+uniform vec3 u_color;
+uniform float u_half_dot;
+uniform float u_scale;
+flat in vec2 v_centre;
+flat in float v_level;
+in vec2 v_p;
+out vec4 frag;
+
+float span(float p, float a, float b) {
+    float half_px = 0.5 / u_scale;
+    return clamp((min(p + half_px, b) - max(p - half_px, a)) * u_scale, 0.0, 1.0);
+}
+
+void main() {
+    vec2 lo = v_centre - vec2(u_half_dot);
+    vec2 hi = v_centre + vec2(u_half_dot);
+    float coverage = span(v_p.x, lo.x, hi.x) * span(v_p.y, lo.y, hi.y);
+    if (coverage <= 0.0) discard;
+    vec3 c = u_color;
+    if (u_color_mode != 0) {
+        int i = int(clamp(v_level, 0.0, 1.0) * 255.0 + 0.5);
+        c = texelFetch(u_lut, ivec2(i, 0), 0).rgb;
+    }
+    frag = vec4(c * coverage, coverage);
+}
+"""
+
+VECTOR_OVERLAY_SHADER = """
+uniform sampler2D u_layer;    // the trail
+uniform vec4 u_box;           // x, y, w, h of the (letterboxed) square
+uniform vec4 u_axis;          // straight alpha
+uniform vec4 u_edge;          // diamond: half width, half height, alpha, on
+
+float segment(vec2 p, vec2 a, vec2 b) {
+    vec2 ab = b - a;
+    float h = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - a - ab * h);
+}
+
+vec4 content(vec2 p) {
+    vec4 trail = texelFetch(u_layer, ivec2(gl_FragCoord.xy), 0);
+    vec2 c = u_box.xy + u_box.zw * 0.5;
+    float v = box(p, vec2(c.x - 0.5, u_box.y), vec2(c.x + 0.5, u_box.y + u_box.w));
+    float h = box(p, vec2(u_box.x, c.y - 0.5), vec2(u_box.x + u_box.z, c.y + 0.5));
+    float axes = max(v, h) * u_axis.a;
+    vec4 col = over(vec4(u_axis.rgb * axes, axes), trail);
+    if (u_edge.w > 0.5) {
+        vec2 t = c - vec2(0.0, u_edge.y), r = c + vec2(u_edge.x, 0.0);
+        vec2 b = c + vec2(0.0, u_edge.y), l = c - vec2(u_edge.x, 0.0);
+        float d = min(min(segment(p, t, r), segment(p, r, b)), min(segment(p, b, l), segment(p, l, t)));
+        float a = clamp((0.5 - d) * u_scale + 0.5, 0.0, 1.0) * u_edge.z;
+        col = over(vec4(u_axis.rgb * a, a), col);
+    }
+    return col;
+}
+"""
+
+
+class VectorScopeRenderer(_Renderer):
+
+    COLUMNS = 4096
+    CORR_INTERVAL = 0.1     # how often the Corr readout is redrawn
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, VECTOR_DOTS_SHADER, vertex=VECTOR_DOTS_VERTEX, common="")
+        self.fade = _Program(gl, use_es, VECTOR_FADE_SHADER)
+        self.composite = _Program(gl, use_es, COMPOSITE_SHADER)
+        self.overlay = _Program(gl, use_es, VECTOR_OVERLAY_SHADER)
+        self.samples = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+        self.samples.upload(self.COLUMNS, 2, _floats([], self.COLUMNS * 2))
+        self.trail = _Target(gl)
+        self.dots = _Target(gl)
+        self.count = 0
+        self.trail_key = None
+        self.corr_time = 0.0
+
+    def prepare(self, win, width, height):
+
+        import time
+        count = min(len(win.left), len(win.right), self.COLUMNS)
+        left, right = win.left[:count], win.right[:count]
+        self.count = count
+        if count:
+            self.samples.upload_region(0, 0, count, 1, _floats(left, count))
+            self.samples.upload_region(0, 1, count, 1, _floats(right, count))
+
+        if win.maintain_aspect_ratio:
+            side = min(width, height)
+            box = ((width - side) / 2, (height - side) / 2, side, side)
+        else:
+            box = (0, 0, width, height)
+        radius = min(box[2], box[3]) / 2 - 12
+        base = radius / math.sqrt(2)
+        scale_x = base * win.scope_scale_x
+        scale_y = base * win.scope_scale_y
+        if win.vector_auto_gain and count:
+            scale_x, scale_y = (v * win.vector_auto_gain_step(left, right) for v in (scale_x, scale_y))
+        self.box = box
+        self.edge = (base * win.scope_scale_x, base * win.scope_scale_y, 0.12,
+                     0.0 if win.vector_auto_gain else 1.0)
+        self.axis = win.canvas_foreground_rgba(0.18)
+        self.opaque = win.background_is_opaque()
+        self.bg = win.canvas_background_rgb()
+        self.persistence = win.vector_persistence
+
+        if win.show_labels:
+            now = time.monotonic()
+            if now - self.corr_time >= self.CORR_INTERVAL:
+                self.corr_time = now
+                win.queue_axes_redraw()     # the Corr readout lives there
+
+        solid = win.color_mode in ("solid", "classic")
+        if not solid:
+            key = ("vector", win.color_mode, win.reverse_colors, win.color_signature, _main_version())
+            if key != self.lut_key:
+                self.upload_lut(key, [[win.mode_color(i / 255) for i in range(256)]])
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.samples.bind(1)
+        p.set_int("u_samples", 1)
+        p.set_int("u_count", count)
+        p.set("u_size", width, height)
+        p.set("u_view", box[0] + box[2] / 2, box[1] + box[3] / 2, scale_x, scale_y)
+        p.set("u_half_dot", win.vector_dot_size / 2)
+        p.set_int("u_color_mode", 0 if solid else 1)
+        p.set("u_color", win.color.red, win.color.green, win.color.blue)
+
+    def _full_window(self, program, width, height, scale):
+
+        program.set("u_size", width, height)
+        program.set("u_scale", scale)
+        program.set("u_content_h", height)
+        program.set_int("u_reflect", 0)
+        program.set_int("u_lut", 0)
+        self.gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+    def draw(self, canvas, width, height, scale):
+
+        gl = self.gl
+        viewport = (ctypes.c_int * 4)()
+        gl.glGetIntegerv(GL_VIEWPORT, viewport)
+        fb = (viewport[2], viewport[3])
+        gl.glEnable(GL_BLEND)
+
+        # Fade the trail (or start it: background colour when opaque).
+        key = (fb, self.opaque, tuple(self.bg))
+        previous = self.trail.begin(*fb, clear=False)
+        if self.trail.fresh or key != self.trail_key:
+            if self.opaque:
+                gl.glClearColor(self.bg[0], self.bg[1], self.bg[2], 1.0)
+            else:
+                gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+            gl.glClear(GL_COLOR_BUFFER_BIT)
+            self.trail_key = key
+        fade = 1.0 - self.persistence
+        gl.glUseProgram(self.fade.id)
+        if self.opaque:
+            gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+            self.fade.set("u_fade", self.bg[0] * fade, self.bg[1] * fade, self.bg[2] * fade, fade)
+        else:
+            # Cairo's DEST_OUT: everything already there times persistence.
+            gl.glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)
+            self.fade.set("u_fade", 0.0, 0.0, 0.0, fade)
+        self._full_window(self.fade, width, height, scale)
+        self.trail.end(previous)
+
+        if self.count:
+            # This frame's dots, overlaps not adding up...
+            previous = self.dots.begin(*fb)
+            gl.glBlendEquation(GL_MAX)
+            gl.glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE)
+            p = self.program
+            gl.glUseProgram(p.id)
+            p.set("u_scale", scale)
+            gl.glDrawArrays(GL_TRIANGLES, 0, self.count * 6)
+            gl.glBlendEquation(GL_FUNC_ADD)
+            self.dots.end(previous)
+
+            # ...then onto the trail at 85%.
+            previous = self.trail.begin(*fb, clear=False)
+            gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+            gl.glUseProgram(self.composite.id)
+            self.dots.texture.bind(2)
+            self.composite.set_int("u_layer", 2)
+            self.composite.set("u_opacity", 0.85)
+            self._full_window(self.composite, width, height, scale)
+            self.trail.end(previous)
+
+        gl.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        gl.glUseProgram(self.overlay.id)
+        self.trail.texture.bind(2)
+        self.overlay.set_int("u_layer", 2)
+        self.overlay.set("u_box", *self.box)
+        self.overlay.set("u_axis", *self.axis)
+        self.overlay.set("u_edge", *self.edge)
+        self._full_window(self.overlay, width, height, scale)
+        gl.glDisable(GL_BLEND)
+
+    def delete(self):
+
+        super().delete()
+        for thing in (self.fade, self.composite, self.overlay, self.samples, self.trail, self.dots):
+            thing.delete()
+
+
 RENDERERS = {
     "spectrum": SpectrumRenderer,
     "spectrogram": SpectrogramRenderer,
     "waterfall": WaterfallRenderer,
     "oscilloscope": OscilloscopeRenderer,
+    "xy": XYRenderer,
+    "vectorscope": VectorScopeRenderer,
 }
 
 

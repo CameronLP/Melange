@@ -2372,6 +2372,29 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     self.waterfall_azimuth, self.waterfall_elevation,
                     z_length=self.waterfall_height_scale, z_label="Level"
                 )
+        elif self.kind == "vectorscope":
+            if self.show_labels:
+                if self.maintain_aspect_ratio:
+                    side = min(width, height)
+                    cr.translate((width - side) / 2, (height - side) / 2)
+                    width = height = side
+                cx, cy = width / 2, height / 2
+                self.draw_text_label(cr, cx - 4, 14, "M")
+                self.draw_text_label(cr, width - 16, cy + 4, "S")
+                self.draw_text_label(cr, cx - 24, height - 6, f"Corr {self.stereo_correlation():+.2f}")
+        elif self.kind == "xy":
+            if self.show_labels:
+                if self.maintain_aspect_ratio:
+                    side = min(width, height)
+                    cr.translate((width - side) / 2, (height - side) / 2)
+                    width = height = side
+                cx, cy = width / 2, height / 2
+                if self.xy_goniometer:
+                    self.draw_text_label(cr, width - 34, cy + 4, "Side")
+                    self.draw_text_label(cr, cx - 10, 14, "Mid")
+                else:
+                    self.draw_text_label(cr, width - 16, cy + 4, "L")
+                    self.draw_text_label(cr, cx - 4, 14, "R")
         elif self.kind == "oscilloscope":
             if self.show_labels:
                 margin = 10
@@ -3481,6 +3504,22 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             return 0.0
 
         return max(-1.0, min(1.0, sum_lr / denominator))
+
+    def vector_auto_gain_step(self, left, right):
+        """Auto Gain for this frame's samples: follows the loudest
+        recent point (fast up, slow down) and returns the scale factor
+        that puts it ~80% of the way to the edge, at most 8x."""
+
+        peak = max(
+            max(abs(l + r), abs(l - r)) * 0.70710678
+            for l, r in zip(left, right)
+        )
+        if peak > self.vector_envelope:
+            self.vector_envelope = peak
+        else:
+            self.vector_envelope = self.vector_envelope * 0.97 + peak * 0.03
+
+        return min(8.0, 0.8 * math.sqrt(2) / max(self.vector_envelope, 0.8 * math.sqrt(2) / 8.0))
 
     def draw_vector_scope(self, cr, width, height):
 
