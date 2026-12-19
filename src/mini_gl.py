@@ -31,6 +31,7 @@ GL is called through ctypes, as projectm_view.py does for projectM.
 """
 
 import ctypes
+import math
 import json
 import os
 from array import array
@@ -49,6 +50,9 @@ GL_SCISSOR_TEST = 0x0C11
 GL_ONE = 1
 GL_ONE_MINUS_SRC_ALPHA = 0x0303
 GL_TRIANGLES = 0x0004
+GL_DEPTH_BUFFER_BIT = 0x0100
+GL_DEPTH_TEST = 0x0B71
+GL_LESS = 0x0201
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE0 = 0x84C0
 GL_TEXTURE_MIN_FILTER = 0x2801
@@ -127,6 +131,7 @@ def _load_gl():
         "glUniform3f": [c_int, c_float, c_float, c_float],
         "glUniform4f": [c_int, c_float, c_float, c_float, c_float],
         "glDrawArrays": [c_uint, c_int, c_int],
+        "glDepthFunc": [c_uint],
     }
 
     try:
@@ -145,7 +150,7 @@ def _load_gl():
 
 
 # Kinds with a GL renderer so far (phase 1 of the plan).
-GL_KINDS = ("spectrum", "spectrogram")
+GL_KINDS = ("spectrum", "spectrogram", "waterfall")
 
 _renderer_choice = None
 
@@ -470,12 +475,12 @@ vec4 content(vec2 p) {
 
 class _Program:
 
-    def __init__(self, gl, use_es, fragment_body):
+    def __init__(self, gl, use_es, fragment_body, vertex=VERTEX_SHADER, common=FRAGMENT_COMMON):
 
         header = "#version 300 es\nprecision highp float;\nprecision highp int;\n" if use_es \
             else "#version 330 core\n"
-        vs = self._compile(gl, GL_VERTEX_SHADER, header + VERTEX_SHADER)
-        fs = self._compile(gl, GL_FRAGMENT_SHADER, header + FRAGMENT_COMMON + fragment_body)
+        vs = self._compile(gl, GL_VERTEX_SHADER, header + vertex)
+        fs = self._compile(gl, GL_FRAGMENT_SHADER, header + common + fragment_body)
 
         program = gl.glCreateProgram()
         gl.glAttachShader(program, vs)
@@ -622,10 +627,13 @@ class _Renderer:
     freed on unrealize. render() draws one pass; the canvas calls it
     once, or twice with Mirror Reflection."""
 
-    def __init__(self, gl, use_es, shader):
+    # Needs a depth buffer (the canvas asks for one before realize).
+    DEPTH = False
+
+    def __init__(self, gl, use_es, shader, **program_args):
 
         self.gl = gl
-        self.program = _Program(gl, use_es, shader)
+        self.program = _Program(gl, use_es, shader, **program_args)
         self.lut = _Texture(gl, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)
         self.lut_key = None
 
@@ -798,7 +806,155 @@ class SpectrogramRenderer(_Renderer):
         self.history.delete()
 
 
-RENDERERS = {"spectrum": SpectrumRenderer, "spectrogram": SpectrogramRenderer}
+# Waterfall: a (rows - 1) x (bins - 1) grid of flat-coloured quads, two
+# triangles each, generated from gl_VertexID - no vertex buffers. The
+# heights come from a rows x bins texture; the projection is the same
+# oblique one as project_3d_point (no perspective), and the depth
+# buffer replaces the Cairo version's back-to-front quad sort.
+WATERFALL_VERTEX = """
+uniform sampler2D u_rows;   // R32F, bins x rows, row 0 oldest
+uniform int u_row_count;
+uniform int u_bins;
+uniform vec2 u_size;        // logical px
+uniform vec3 u_view;        // cx, cy, scale (logical px)
+uniform vec4 u_trig;        // cos a, sin a, cos e, sin e
+uniform float u_height;     // waterfall_height_scale
+flat out float v_level;
+out vec2 v_uv;
+
+float level_at(int row, int bin) {
+    return texelFetch(u_rows, ivec2(bin, row), 0).r;
+}
+
+void main() {
+    int cells_x = u_bins - 1;
+    int cell = gl_VertexID / 6;
+    int corner = gl_VertexID - cell * 6;
+    int row = cell / cells_x;
+    int bin = cell - row * cells_x;
+    // Two triangles: (0,0) (1,0) (1,1) and (0,0) (1,1) (0,1).
+    ivec2 offsets[6] = ivec2[6](ivec2(0, 0), ivec2(1, 0), ivec2(1, 1),
+                                ivec2(0, 0), ivec2(1, 1), ivec2(0, 1));
+    ivec2 o = offsets[corner];
+    v_uv = vec2(o);
+    v_level = level_at(row, bin);   // the cell's own colour, as before
+
+    float x = float(bin + o.x) / float(cells_x) * 2.0 - 1.0;
+    float y = float(row + o.y) / float(u_row_count - 1) * 2.0 - 1.0;
+    float z = level_at(row + o.y, bin + o.x) * u_height;
+
+    float rx = x * u_trig.x - y * u_trig.y;
+    float ry = x * u_trig.y + y * u_trig.x;
+    float depth = ry * u_trig.z - z * u_trig.w;
+    float rz = ry * u_trig.w + z * u_trig.z;
+    vec2 screen = vec2(u_view.x + rx * u_view.z, u_view.y - rz * u_view.z);
+
+    // Larger depth is nearer the camera (it was drawn last).
+    gl_Position = vec4(screen.x / u_size.x * 2.0 - 1.0,
+                       1.0 - screen.y / u_size.y * 2.0,
+                       clamp(-depth / (2.0 + u_height), -1.0, 1.0), 1.0);
+}
+"""
+
+WATERFALL_SHADER = """
+uniform sampler2D u_lut;
+uniform float u_ceiling;
+uniform int u_textured;
+flat in float v_level;
+in vec2 v_uv;
+out vec4 frag;
+
+void main() {
+    float t = clamp(v_level / u_ceiling, 0.0, 1.0);
+    int i = int(t * 255.0 + 0.5);
+    vec3 c = texelFetch(u_lut, ivec2(i, 0), 0).rgb;
+    if (u_textured == 1) {
+        // The 1 px dark cell outline, on the cell's own edges.
+        vec2 e = min(v_uv, 1.0 - v_uv) / max(fwidth(v_uv), vec2(1e-6));
+        if (min(e.x, e.y) < 0.5) c *= 0.65;
+    }
+    frag = vec4(c, 1.0);
+}
+"""
+
+
+class WaterfallRenderer(_Renderer):
+
+    DEPTH = True
+
+    def __init__(self, gl, use_es):
+
+        super().__init__(gl, use_es, WATERFALL_SHADER, vertex=WATERFALL_VERTEX, common="")
+        self.rows = _Texture(gl, GL_R32F, GL_RED, GL_FLOAT)
+        self.uploaded = None    # (append count, bins) last uploaded
+        self.row_count = 0
+        self.bins = 0
+        self.view = None        # (cx, cy, scale, azimuth, elevation) last drawn
+
+    def prepare(self, win, width, height):
+
+        win.auto_rotate_step()
+        win.update_waterfall_rows()
+
+        rows = win.waterfall_rows
+        state = (win.waterfall_append_count, len(rows[-1]) if rows else 0)
+        if rows and state != self.uploaded:
+            bins = state[1]
+            data = array("f")
+            for levels in rows:
+                data.extend(_floats(levels[:bins], bins))
+            self.rows.upload(bins, len(rows), data)
+            self.uploaded = state
+            self.row_count, self.bins = len(rows), bins
+
+        key = ("waterfall",) + tuple(win.waterfall_color_key())
+        if key != self.lut_key:
+            self.upload_lut(key, [[win.waterfall_lut_color(i / 255) for i in range(256)]])
+
+        azimuth, elevation = win.waterfall_azimuth, win.waterfall_elevation
+        cx, cy, scale = win.fit_3d_view(
+            width, height, win.waterfall_height_scale, azimuth, elevation, win.waterfall_zoom
+        )
+        view = (cx, cy, scale, azimuth, elevation)
+        if view != self.view and win.waterfall_show_axes and self.view is not None:
+            # The axes are drawn by the Cairo layer: move them too.
+            win.queue_axes_redraw()
+        self.view = view
+
+        p = self.program
+        self.gl.glUseProgram(p.id)
+        self.rows.bind(1)
+        p.set_int("u_rows", 1)
+        p.set_int("u_row_count", self.row_count)
+        p.set_int("u_bins", self.bins)
+        p.set("u_size", width, height)
+        p.set("u_view", cx, cy, scale)
+        p.set("u_trig", math.cos(azimuth), math.sin(azimuth), math.cos(elevation), math.sin(elevation))
+        p.set("u_height", win.waterfall_height_scale)
+        p.set("u_ceiling", max(0.05, win.waterfall_color_ceiling))
+        p.set_int("u_textured", 1 if win.waterfall_textured else 0)
+
+    def draw(self, canvas, width, height, scale):
+
+        if self.row_count < 2 or self.bins < 2:
+            return
+        gl = self.gl
+        gl.glEnable(GL_DEPTH_TEST)
+        gl.glDepthFunc(GL_LESS)
+        gl.glDrawArrays(GL_TRIANGLES, 0, (self.row_count - 1) * (self.bins - 1) * 6)
+        gl.glDisable(GL_DEPTH_TEST)
+
+    def delete(self):
+
+        super().delete()
+        self.rows.delete()
+
+
+RENDERERS = {
+    "spectrum": SpectrumRenderer,
+    "spectrogram": SpectrogramRenderer,
+    "waterfall": WaterfallRenderer,
+}
 
 
 def _rgb(color):
@@ -829,6 +985,8 @@ class MiniGLCanvas(Gtk.GLArea):
         self.failed = False
 
         self.set_required_version(3, 3)
+        if getattr(RENDERERS.get(window.kind), "DEPTH", False):
+            self.set_has_depth_buffer(True)
         # Transparent background mode needs an alpha channel (GTK 4.20
         # dropped set_has_alpha; older ones default to opaque).
         if hasattr(self, "set_has_alpha"):
@@ -903,10 +1061,19 @@ class MiniGLCanvas(Gtk.GLArea):
             gl.glClearColor(0.0, 0.0, 0.0, 0.0)
         else:
             gl.glClearColor(rgb[0], rgb[1], rgb[2], 1.0)
-        gl.glClear(GL_COLOR_BUFFER_BIT)
+        gl.glClear(GL_COLOR_BUFFER_BIT | (GL_DEPTH_BUFFER_BIT if self.renderer.DEPTH else 0))
 
         with win.effective_colors():
             self.renderer.prepare(win, width, height)
+
+        if hasattr(self.renderer, "draw"):
+            # Its own geometry, no Mirror Reflection.
+            self.renderer.lut.bind(0)
+            self.renderer.program.set_int("u_lut", 0)
+            gl.glBindVertexArray(self.vao)
+            self.renderer.draw(self, width, height, scale)
+            gl.glBindVertexArray(0)
+            return True
 
         mirror = win.mirror_reflection
         content_h = height * 0.7 if mirror else height

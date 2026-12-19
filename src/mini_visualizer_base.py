@@ -55,7 +55,7 @@ from melange.kind_settings import SAVED_SETTINGS
 
 # Starting camera (azimuth, elevation in degrees) of the 3D kinds -
 # Reset View / double-click / Home go back to these.
-VIEW_DEFAULTS = {"terrain": (35, 55), "waterfall": (35, 55), "pipes": (35, 28)}
+VIEW_DEFAULTS = {"waterfall": (35, 55), "pipes": (35, 28)}
 
 
 VIEW_KINDS = tuple(VIEW_DEFAULTS)
@@ -79,6 +79,25 @@ def read_saved_settings():
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def saved_kind_settings(kind, saved=None):
+    """One kind's remembered settings. 3D Terrain was merged into 3D
+    Waterfall: until Waterfall has settings of its own, it starts from
+    Terrain's (terrain_* names become waterfall_*)."""
+
+    saved = read_saved_settings() if saved is None else saved
+    section = saved.get(kind)
+
+    if section is None and kind == "waterfall":
+        terrain = saved.get("terrain")
+        if isinstance(terrain, dict):
+            section = {
+                "waterfall_" + name[len("terrain_"):] if name.startswith("terrain_") else name: value
+                for name, value in terrain.items()
+            }
+
+    return section if isinstance(section, dict) else {}
 
 
 def reset_all_saved_settings():
@@ -143,7 +162,6 @@ AUX_WINDOW_TITLES = {
     "vectorscope": "Vector Scope",
     "spectrum": "Spectrum",
     "spectrogram": "Spectrogram",
-    "terrain": "3D Terrain Spectrogram",
     "waterfall": "3D Waterfall",
     "peak": "Peak Meter",
     "dvd": "DVD Bounce",
@@ -204,8 +222,7 @@ _RAINBOW_LUT = [
 def scale_level_for_color(level, ceiling):
 
     # Remaps level so that `ceiling` (settings-adjustable per kind:
-    # spectrogram_color_ceiling/terrain_color_ceiling/
-    # waterfall_color_ceiling, "High Level" in each one's settings
+    # spectrogram_color_ceiling/waterfall_color_ceiling, "High Level" in each one's settings
     # popover) reads as the top of the color scale (fully "hot"/
     # highest gradient stop) instead of a true 1.0 - lets the color
     # scale's own visible range be dialed in against whatever a given
@@ -217,7 +234,7 @@ def scale_level_for_color(level, ceiling):
 
 
 # Palette choices shared by every gradient-capable kind (Spectrogram,
-# Terrain, Waterfall) - key stored in e.g. self.terrain_palette,
+# Waterfall) - key stored in e.g. self.waterfall_palette,
 # label shown in that kind's settings popover dropdown.
 # Named palettes (dark/quiet -> bright/loud), used by every kind's
 # Color Mode / Palette setting. Rainbow keeps its own HSV sweep.
@@ -314,7 +331,7 @@ def update_main_visualizer_palette(pixels):
     # is invisible by construction, so it's skipped entirely. On live
     # content the eased palette inches along with almost every sample,
     # so this gate rarely fires - the 3D kinds' render cadence
-    # (terrain/waterfall_colors_stale) is what bounds that case (see
+    # (waterfall_colors_stale) is what bounds that case (see
     # docs/mini-viz-cpu-efficiency.md).
     old_dominant = MAIN_DOMINANT[0]
     new_dominant = tuple(
@@ -441,33 +458,6 @@ BACKGROUND_LIGHT_RGB = (0.90, 0.90, 0.91)
 
 # 0 = redraw on every audio chunk (no cap).
 FRAME_RATE_CHOICES = [(0, "Unlimited"), (60, "60 fps"), (30, "30 fps"), (20, "20 fps"), (15, "15 fps"), (10, "10 fps")]
-
-
-def ensure_min_brightness(color, minimum=0.35):
-
-    # Scales a color up toward white (preserving its hue, not just
-    # clamping each channel independently - clamping black straight to
-    # gray would erase the hue entirely) if it's darker than `minimum`.
-    # Used for the Terrain ridge-line outline specifically: at a low
-    # gradient level and/or a dark Low Color, the plain gradient result
-    # can get close enough to the near-black background that the
-    # outline all but disappears at some camera angles - reported from
-    # real use ("low outline is hard to see, blends into background").
-    # The filled body underneath is left alone; only the outline needs
-    # to always read as a distinct line regardless of the chosen
-    # palette or how quiet that row was.
-    r, g, b = color
-    brightness = max(r, g, b)
-
-    if brightness >= minimum:
-        return color
-
-    if brightness <= 0.0:
-        return (minimum, minimum, minimum)
-
-    factor = minimum / brightness
-
-    return (min(1.0, r * factor), min(1.0, g * factor), min(1.0, b * factor))
 
 
 class MiniVisualizerWindow(Adw.ApplicationWindow):
@@ -852,7 +842,10 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
             self.save_timer = None
 
         data = read_saved_settings()
-        entry = data.get(self.kind, {}) if isinstance(data.get(self.kind), dict) else {}
+        entry = saved_kind_settings(self.kind, data)
+        if self.kind == "waterfall":
+            # Merged in (see saved_kind_settings); not needed any more.
+            data.pop("terrain", None)
 
         for name in SAVED_SETTINGS:
             if hasattr(self, name):

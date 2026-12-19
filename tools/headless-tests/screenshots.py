@@ -37,7 +37,7 @@ RATE, CHUNK = 44100, 1024
 MINI_GRID = (
     ("spectrum", "vu", "vectorscope"),
     ("oscilloscope", "spectrogram", "xy"),
-    ("terrain", "waterfall", "pipes"),
+    ("peak", "waterfall", "pipes"),
 )
 MINI_WIDTHS, MINI_HEIGHT, GAP = (440, 440, 280), 280, 12
 
@@ -156,7 +156,6 @@ def minis(win):
             opened[kind] = aux
     opened["spectrum"].color_style = "gradient"
     opened["spectrum"].line_gradient = "plasma"
-    opened["terrain"].terrain_palette = "magma"
     opened["waterfall"].waterfall_palette = "viridis"
     opened["spectrogram"].spectrogram_palette = "fire"
     opened["xy"].color_style = "gradient"

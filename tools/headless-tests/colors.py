@@ -78,15 +78,31 @@ def run(win):
     # migration from the old single Color Mode
     path = f"{OUT}/config/melange/mini_visualizers.json"; os.makedirs(os.path.dirname(path), exist_ok=True)
     json.dump({"xy": {"color_mode": "fire"}, "vectorscope": {"color_mode": "main"}, "oscilloscope": {"color_mode": "main-solid"},
-               "peak": {"color_mode": "classic"}, "terrain": {"terrain_palette": "main"}, "waterfall": {"waterfall_palette": "ocean"}}, open(path, "w"))
-    m = {k: A.AuxVisualizerWindow(win, k) for k in ("xy", "vectorscope", "oscilloscope", "peak", "terrain", "waterfall")}
+               "peak": {"color_mode": "classic"}, "spectrogram": {"spectrogram_palette": "main"}, "waterfall": {"waterfall_palette": "ocean"}}, open(path, "w"))
+    m = {k: A.AuxVisualizerWindow(win, k) for k in ("xy", "vectorscope", "oscilloscope", "peak", "spectrogram", "waterfall")}
     check("old palette Color Mode → Gradient = that palette", m["xy"].color_style == "gradient" and m["xy"].line_gradient == "fire")
     check("old Main Visualizer Gradient → Gradient + Match 100%", m["vectorscope"].color_style == "gradient" and m["vectorscope"].color_sync == 1.0)
     check("old Main Visualizer Color → Solid + Match 100%", m["oscilloscope"].color_style == "solid" and m["oscilloscope"].color_sync == 1.0)
     check("old Classic stays Classic", m["peak"].color_style == "classic")
-    check("old heatmap Main Visualizer → Rainbow + Match 100%", m["terrain"].terrain_palette == "rainbow" and m["terrain"].color_sync == 1.0)
+    check("old heatmap Main Visualizer → Rainbow + Match 100%", m["spectrogram"].spectrogram_palette == "rainbow" and m["spectrogram"].color_sync == 1.0)
     check("other heatmap palettes unchanged", m["waterfall"].waterfall_palette == "ocean" and m["waterfall"].color_sync == 0.0)
     for w in m.values(): w.close()
+    pump(10)
+    # 3D Terrain was merged into 3D Waterfall: its settings carry over
+    # until Waterfall has its own, and the old section goes on save.
+    json.dump({"terrain": {"terrain_palette": "magma", "terrain_zoom": 1.5, "terrain_auto_rotate": True,
+                           "window_size": [600, 400], "background_mode": "plain"}}, open(path, "w"))
+    wf = A.AuxVisualizerWindow(win, "waterfall")
+    check("Terrain settings migrate to Waterfall", wf.waterfall_palette == "magma" and wf.waterfall_zoom == 1.5
+          and wf.waterfall_auto_rotate and wf.get_default_size() == (600, 400),
+          f"{wf.waterfall_palette} {wf.waterfall_zoom} {wf.waterfall_auto_rotate} {wf.get_default_size()}")
+    wf.save_settings()
+    saved = json.load(open(path))
+    check("saving Waterfall drops the old Terrain section", "terrain" not in saved and saved["waterfall"]["waterfall_palette"] == "magma", str(list(saved)))
+    json.dump({"terrain": {"terrain_palette": "magma"}, "waterfall": {"waterfall_palette": "ocean"}}, open(path, "w"))
+    wf2 = A.AuxVisualizerWindow(win, "waterfall")
+    check("Waterfall's own settings win over Terrain's", wf2.waterfall_palette == "ocean")
+    for w in (wf, wf2): w.close()
     pump(10)
     check("no exceptions", not errors, errors[0][-600:] if errors else "")
     print("SUMMARY", f"{sum(results)}/{len(results)} passed", flush=True); os._exit(0)

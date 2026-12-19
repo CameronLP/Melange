@@ -86,17 +86,13 @@ PEAK_HOLD_TINT_CHOICES = [
 
 PEAK_SCALE_CHOICES = [("db", "Decibels"), ("linear", "Linear")]
 
-TERRAIN_AUTO_ROTATE_CHOICES = [
-    ("none", "None"), ("cw", "Clockwise"), ("ccw", "Counter-Clockwise"),
-]
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
 
 def frequency_range_group() -> Group:
-    """Shared by spectrum / spectrogram / terrain / waterfall."""
+    """Shared by spectrum / spectrogram / waterfall."""
     return Group("Frequency Range", [
         Scale(
             attr="freq_min",
@@ -257,7 +253,7 @@ def color_group(gradient_direction_attr=None, gradient_direction_choices=None) -
 
 
 def palette_colors_group(prefix) -> Group:
-    """Palette-based Colors group for spectrogram / terrain / waterfall.
+    """Palette-based Colors group for spectrogram / waterfall.
 
     These kinds color by a heatmap palette rather than the solid/classic/
     gradient line styles, so they share this group (parameterized by the
@@ -713,51 +709,6 @@ def spectrogram_settings() -> list:
     ]
 
 
-def terrain_settings() -> list:
-    return [
-        Group("Display", [
-            Scale(
-                attr="num_bars",
-                title="Ridge Points",
-                min=4,
-                max=64,
-                step=1,
-            ),
-            Scale(
-                attr="terrain_zoom",
-                title="Zoom",
-                min=0.25,
-                max=4.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Toggle(attr="terrain_show_axes", title="Show Axes"),
-            Toggle(attr="terrain_auto_rotate", title="Auto-Rotate"),
-            Scale(
-                attr="terrain_rotate_speed",
-                title="Rotate Speed",
-                min=1,
-                max=60,
-                step=1,
-                format_fn=format_dps,
-                visible_when=lambda w: w.terrain_auto_rotate,
-                depends_on="terrain_auto_rotate",
-            ),
-            Choice(
-                attr="terrain_rotate_direction",
-                title="Rotate Direction",
-                options=[(1, "Clockwise"), (-1, "Counter-Clockwise")],
-                visible_when=lambda w: w.terrain_auto_rotate,
-                depends_on="terrain_auto_rotate",
-            ),
-        ]),
-        palette_colors_group("terrain"),
-        frequency_range_group(),
-        background_group(),
-        window_group(),
-    ]
-
-
 def waterfall_settings() -> list:
     return [
         Group("Display", [
@@ -941,7 +892,6 @@ KIND_REGISTRY = {
     "peak": peak_meter_settings,
     "spectrum": spectrum_settings,
     "spectrogram": spectrogram_settings,
-    "terrain": terrain_settings,
     "waterfall": waterfall_settings,
     "pipes": pipes_settings,
 }
@@ -951,7 +901,6 @@ KIND_REGISTRY = {
 # either in a descriptor (collected below) or listed here.
 HIDDEN_ATTRS = [
     # 3D camera state, changed by drag/scroll/reset-view, not a settings row.
-    "terrain_azimuth", "terrain_elevation", "terrain_pan_x", "terrain_pan_y",
     "waterfall_azimuth", "waterfall_elevation", "waterfall_pan_x", "waterfall_pan_y",
     "pipes_azimuth", "pipes_elevation", "pipes_pan_x", "pipes_pan_y",
     "pipes_zoom",

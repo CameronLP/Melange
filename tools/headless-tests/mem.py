@@ -49,7 +49,7 @@ def go():
         for frame in s.traceback.format(limit=6):
             print("     ", frame.strip())
     from melange.aux_window import AuxVisualizerWindow
-    kinds = ["spectrum", "waterfall", "terrain", "oscilloscope", "spectrogram", "vu"]
+    kinds = ["spectrum", "waterfall", "oscilloscope", "spectrogram", "vu"]
     for k in kinds:
         a = AuxVisualizerWindow(win, k); a.present()
     pump(8)

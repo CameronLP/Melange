@@ -69,10 +69,9 @@ from melange.mini_visualizer_base import (
     _PALETTE_LUTS,
     decode_setting,
     encode_setting,
-    ensure_min_brightness,
     gradient_color,
     palette_color,
-    read_saved_settings,
+    saved_kind_settings,
     reset_all_saved_settings,
     scale_level_for_color,
     update_main_visualizer_palette,
@@ -232,26 +231,12 @@ LED_PEAK_STYLE_CHOICES = [
 SPECTROGRAM_COLUMNS = 200
 SPECTROGRAM_FRAME_INTERVAL = 0.05
 
-# 3D Terrain Spectrogram - same idea as the flat Spectrogram's own
-# column history, but far fewer rows (a rotatable terrain reads fine
-# with a couple dozen ridge lines; it doesn't need anywhere near 200
-# to look like a terrain) and a slightly slower cadence, both
-# deliberately conservative: the flat Spectrogram (see the **PERF**
-# TODO entry for it) redraws its *entire* history on every audio-
-# chunk-driven frame regardless of whether a new column actually
-# arrived, which is the likely cause of reported lag there - this
-# kind avoids repeating that mistake from the start (see
-# terrain_dirty/terrain_surface in draw_terrain) rather than fixing it
-# after the fact.
-TERRAIN_ROWS = 36
-TERRAIN_FRAME_INTERVAL = 0.08
-
-# 3D Waterfall - same shape of underlying data (rows of per-bin FFT
-# magnitude over time) and the same rotatable oblique camera as
-# Terrain, but a flat, per-cell colored surface (like the 2D
-# Spectrogram's own heatmap texture) instead of Terrain's height-
-# extruded ridges - magnitude reads purely as color here, not
-# elevation.
+# 3D Waterfall - rows of per-bin FFT magnitude over time on a
+# rotatable oblique camera, each cell coloured by its level and
+# (waterfall_height_scale) lifted by it. A couple dozen rows read fine
+# rotated, and the cadence is a little slower than the Spectrogram's.
+# It also stands in for the old 3D Terrain kind (see
+# saved_kind_settings).
 WATERFALL_ROWS = 36
 WATERFALL_FRAME_INTERVAL = 0.08
 
@@ -312,12 +297,12 @@ def rainbow_run_level(key):
 # window.py's forward_audio_to_aux_windows - the shared mono mix/FFT is
 # only maintained while at least one of these is open with neutral
 # gain).
-SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall", "pipes")
+SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "waterfall", "pipes")
 
 # Spectral kinds that read only the mono mix, never the per-channel
 # samples (self.left / self.right): with only these open, the forwarder
 # skips building the left/right lists.
-MONO_ONLY_AUX_KINDS = ("spectrum", "spectrogram", "terrain", "waterfall")
+MONO_ONLY_AUX_KINDS = ("spectrum", "spectrogram", "waterfall")
 
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
@@ -537,7 +522,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # windows.
         if kind == "dvd":
             self.set_default_size(480, 320)
-        elif kind in ("terrain", "waterfall", "pipes"):
+        elif kind in ("waterfall", "pipes"):
             self.set_default_size(520, 360)
         elif kind in ("xy", "vectorscope"):
             self.set_default_size(400, 400)
@@ -545,7 +530,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.set_default_size(360, 220)
 
         self.save_timer = None
-        saved = read_saved_settings().get(kind, {})
+        saved = saved_kind_settings(kind)
         size = saved.get("window_size")
 
         if (
@@ -647,10 +632,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.color_signature = None
         self.effective_signatures = {}
 
-        # Terrain/Waterfall can turn slowly on their own, like Pipes.
-        self.terrain_auto_rotate = False
-        self.terrain_rotate_speed = 6.0
-        self.terrain_rotate_direction = 1
+        # Waterfall can turn slowly on its own, like Pipes.
         self.waterfall_auto_rotate = False
         self.waterfall_rotate_speed = 6.0
         self.waterfall_rotate_direction = 1
@@ -660,7 +642,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # 3D views: where the scene sits in the window (fractions of the
         # width/height; Shift+drag, Shift+arrows, Center View = 0).
-        self.terrain_pan_x = self.terrain_pan_y = 0.0
         self.waterfall_pan_x = self.waterfall_pan_y = 0.0
         self.pipes_pan_x = self.pipes_pan_y = 0.0
         self.view_panning = False
@@ -794,6 +775,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # only redraws when something changes, not per frame.
         self.gl_canvas = None
         self._gl_refresh_pending = False
+        self._axes_redraw_pending = False
         if wants_gl(kind):
             self.gl_canvas = MiniGLCanvas(self, self.gl_failed)
             gl_stack = Gtk.Overlay()
@@ -854,30 +836,15 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # GestureDrag "shouldn't" claim a no-movement click in
         # principle - moving it here removes the ambiguity outright
         # rather than relying on gesture-arbitration internals.
-        # 3D Terrain Spectrogram, 3D Waterfall, and Pipes spend their
+        # 3D Waterfall and Pipes spend their
         # drag gesture on rotating the camera instead (see
-        # on_terrain_drag_update/on_waterfall_drag_update/
+        # on_waterfall_drag_update/
         # on_pipes_drag_update) - the kinds here where dragging the
         # canvas has a more useful meaning than moving the window.
         # Each can still be moved via its header bar, same as every
         # window's native CSD behavior; it just doesn't get the drag-
         # from-anywhere convenience every other aux window kind has.
-        if kind == "terrain":
-
-            rotate_gesture = Gtk.GestureDrag()
-            rotate_gesture.set_button(Gdk.BUTTON_PRIMARY)
-            rotate_gesture.connect("drag-begin", self.on_terrain_drag_begin)
-            rotate_gesture.connect("drag-update", self.on_terrain_drag_update)
-            rotate_gesture.connect("drag-end", self.on_view_drag_end)
-            self.drawing_area.add_controller(rotate_gesture)
-
-            zoom_scroll = Gtk.EventControllerScroll.new(
-                Gtk.EventControllerScrollFlags.VERTICAL
-            )
-            zoom_scroll.connect("scroll", self.on_terrain_scroll)
-            self.drawing_area.add_controller(zoom_scroll)
-
-        elif kind == "waterfall":
+        if kind == "waterfall":
 
             rotate_gesture = Gtk.GestureDrag()
             rotate_gesture.set_button(Gdk.BUTTON_PRIMARY)
@@ -1032,54 +999,13 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.spectrogram_pixel_table_cache = None
         self.last_spectrogram_frame_time = 0.0
 
-        # 3D Terrain Spectrogram - terrain_rows holds the same shape of
-        # data as spectrogram_columns (one list of per-bin levels per
-        # row, oldest first). terrain_surface/terrain_dirty are a
-        # render cache (see draw_terrain) - the expensive part (project
-        # every point through the current camera rotation, sort rows
-        # by depth, fill/stroke each one) only actually re-runs when a
-        # new row arrives or the camera rotates, not on every redraw
-        # request, unlike the flat Spectrogram (see the TERRAIN_ROWS
-        # comment above). Rotation angles default to a pleasant 3/4
-        # oblique view rather than looking straight down.
-        self.terrain_rows = deque(maxlen=TERRAIN_ROWS)
-        self.last_terrain_frame_time = 0.0
-        self.terrain_azimuth = math.radians(35)
-        self.terrain_elevation = math.radians(55)
-        self.terrain_rotate_start = (self.terrain_azimuth, self.terrain_elevation)
-        self.terrain_surface = None
-        self.terrain_dirty = True
-        # Color-only changes (a Match palette update) don't force an
-        # immediate full re-render: they mark the colors stale, and
-        # draw_terrain picks them up no more often than the row
-        # cadence (TERRAIN_FRAME_INTERVAL) - see apply_effective_colors
-        # and docs/mini-viz-cpu-efficiency.md.
-        self.terrain_colors_stale = False
-        self.terrain_render_time = 0.0
-        self.terrain_zoom = 1.0
-        self.terrain_show_axes = False
-
-        # Ridge color gradient, by that row's own loudness (see
-        # render_terrain_surface) - replaces the plain single Color
-        # setting the other kinds use, since a height/loudness-colored
-        # terrain (classic elevation-map style) reads far better than
-        # one flat hue across every ridge regardless of how loud it
-        # was.
-        self.terrain_color_lo = Gdk.RGBA()
-        self.terrain_color_lo.parse("#0a1a4d")
-        self.terrain_color_hi = Gdk.RGBA()
-        self.terrain_color_hi.parse("#ff9933")
-        self.terrain_palette = "rainbow"
-        self.terrain_color_ceiling = 1.0
-
-        # 3D Waterfall - same rows-of-FFT-magnitude/camera-rotation/
-        # render-cache shape as Terrain above (see waterfall_surface/
-        # waterfall_dirty in draw_waterfall), just flat rather than
-        # height-extruded. Own Low/High gradient (not shared with
-        # Terrain's or the flat Spectrogram's) since it's a genuinely
-        # separate window/instance whenever more than one of these is
-        # open at once.
+        # 3D Waterfall - waterfall_rows holds one list of per-bin levels
+        # per row, oldest first. waterfall_surface/waterfall_dirty are
+        # the Cairo render cache (see draw_waterfall): projecting and
+        # sorting every quad only re-runs on a new row, a camera move
+        # or a setting change. Angles default to a 3/4 oblique view.
         self.waterfall_rows = deque(maxlen=WATERFALL_ROWS)
+        self.waterfall_append_count = 0
         self.last_waterfall_frame_time = 0.0
         self.waterfall_azimuth = math.radians(35)
         self.waterfall_elevation = math.radians(55)
@@ -1088,8 +1014,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         )
         self.waterfall_surface = None
         self.waterfall_dirty = True
-        # Same color-stale throttle as Terrain above (Match palette
-        # updates re-render at most once per WATERFALL_FRAME_INTERVAL).
+        # Color-only changes (a Match palette update) don't force an
+        # immediate re-render: they mark the colors stale, picked up at
+        # most once per WATERFALL_FRAME_INTERVAL (see
+        # apply_effective_colors, docs/mini-viz-cpu-efficiency.md).
         self.waterfall_colors_stale = False
         self.waterfall_render_time = 0.0
         self.waterfall_color_lo = Gdk.RGBA()
@@ -1103,9 +1031,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # How much magnitude also lifts each grid point in Z, on top
         # of the per-cell coloring - 0 keeps the original perfectly
         # flat surface; >0 turns it into a genuine height-mapped mesh
-        # (Terrain's own height idea, combined with Waterfall's per-
-        # cell color/texture rather than Terrain's per-row silhouette
-        # fill), requested directly.
+        # that keeps the per-cell color/texture.
         self.waterfall_height_scale = 0.5
         self.waterfall_zoom = 1.0
         self.waterfall_show_axes = False
@@ -1322,7 +1248,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.schedule_save()
 
         def _apply_dirty():
-            self.terrain_dirty = True
             self.waterfall_dirty = True
             self.vector_surface = None
             self.spectrogram_image_key = None
@@ -1397,7 +1322,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
     def frequency_range_changed(self):
 
         self.freq_max = max(self.freq_max, self.freq_min * 2)
-        self.terrain_rows.clear()
         self.waterfall_rows.clear()
         self.spectrogram_columns.clear()
 
@@ -1450,7 +1374,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # Bounded deques (see __init__); .clear() keeps the maxlen cap
         # rather than swapping in an unbounded plain list.
         self.spectrogram_columns.clear()
-        self.terrain_rows.clear()
         self.waterfall_rows.clear()
         self.vector_surface = None
         
@@ -1665,7 +1588,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def view_changed(self):
 
-        self.terrain_dirty = True
         self.waterfall_dirty = True
 
         if self.zoom_scale is not None:
@@ -1730,7 +1652,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             # Only re-render when the angle changed enough to matter
             # (about 1/4 degree visually).
             if abs(new - old) > 0.004:
-                self.terrain_dirty = True
                 self.waterfall_dirty = True
 
         self.last_auto_rotate_time = now
@@ -1739,7 +1660,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
     def load_saved_settings(self):
 
-        saved = read_saved_settings().get(self.kind, {})
+        saved = saved_kind_settings(self.kind)
         valid_icons = {key for key, _ in DVD_ICON_CHOICES}
 
         for name in SAVED_SETTINGS:
@@ -1835,7 +1756,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
     def on_bars_changed(self, spin):
 
         self.num_bars = int(spin.get_value())
-        self.terrain_dirty = True
         self.waterfall_dirty = True
         self.drawing_area.queue_draw()
 
@@ -2161,8 +2081,8 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         start_azimuth, start_elevation = self.pipes_rotate_start
 
-        # Negated - same reasoning as Terrain's identical handler
-        # (on_terrain_drag_update): reported as feeling reversed.
+        # Negated, like Waterfall's handler (on_waterfall_drag_update):
+        # reported as feeling reversed.
         self.pipes_azimuth = start_azimuth - math.radians(offset_x * 0.3)
 
         self.pipes_elevation = max(
@@ -2250,38 +2170,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.spectrogram_color_ceiling = scale.get_value()
         self.drawing_area.queue_draw()
 
-    def on_terrain_color_lo_changed(self, button, param):
-
-        self.terrain_color_lo = button.get_rgba()
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
-
-    def on_terrain_color_hi_changed(self, button, param):
-
-        self.terrain_color_hi = button.get_rgba()
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
-
-    def on_terrain_color_ceiling_changed(self, scale):
-
-        self.terrain_color_ceiling = scale.get_value()
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
-
-    def on_terrain_zoom_changed(self, scale):
-
-        self.terrain_zoom = scale.get_value()
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
-
-    def on_terrain_show_axes_changed(self, switch, param):
-
-        # Axes are drawn fresh each frame, not baked into
-        # terrain_surface (see draw_terrain) - no need to mark dirty,
-        # just redraw.
-        self.terrain_show_axes = switch.get_active()
-        self.drawing_area.queue_draw()
-
     def on_waterfall_color_lo_changed(self, button, param):
 
         self.waterfall_color_lo = button.get_rgba()
@@ -2306,15 +2194,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         if 0 <= index < len(PALETTE_CHOICES):
             self.spectrogram_palette = PALETTE_CHOICES[index][0]
-            self.drawing_area.queue_draw()
-
-    def on_terrain_palette_changed(self, dropdown, param):
-
-        index = dropdown.get_selected()
-
-        if 0 <= index < len(PALETTE_CHOICES):
-            self.terrain_palette = PALETTE_CHOICES[index][0]
-            self.terrain_dirty = True
             self.drawing_area.queue_draw()
 
     def on_waterfall_palette_changed(self, dropdown, param):
@@ -2349,51 +2228,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.waterfall_show_axes = switch.get_active()
         self.drawing_area.queue_draw()
 
-
-    def on_terrain_drag_begin(self, gesture, start_x, start_y):
-
-        self.terrain_rotate_start = (self.terrain_azimuth, self.terrain_elevation)
-        self.on_view_drag_begin(gesture)
-
-    def on_terrain_drag_update(self, gesture, offset_x, offset_y):
-
-        if self.view_panning:
-            self.pan_drag(offset_x, offset_y)
-            return
-
-        # offset_x/offset_y are cumulative from drag-begin (GTK's own
-        # GestureDrag semantics), not per-event deltas - recomputing
-        # from terrain_rotate_start every update (rather than
-        # incrementally accumulating a running total here) means this
-        # can't drift from rounding error over a long drag.
-        start_azimuth, start_elevation = self.terrain_rotate_start
-
-        # Negated - reported as feeling reversed (dragging right
-        # visibly rotated the view the "wrong" way, opposite the
-        # usual "grab the surface and drag it the way you want it to
-        # turn" expectation). Same fix as Pipes' identical handler.
-        self.terrain_azimuth = start_azimuth - math.radians(offset_x * 0.3)
-
-        self.terrain_elevation = max(
-            math.radians(-10), min(
-                math.radians(85),
-                start_elevation - math.radians(offset_y * 0.3)
-            )
-        )
-
-        self.terrain_dirty = True
-        self.drawing_area.queue_draw()
-
-    def on_terrain_reset_view_clicked(self, button):
-
-        self.reset_view()
-
-    def on_terrain_scroll(self, controller, dx, dy):
-
-        # Proportional steps feel even at any zoom level.
-        self.zoom_view(1.1 ** -dy)
-
-        return True
 
     def on_waterfall_drag_begin(self, gesture, start_x, start_y):
 
@@ -2527,9 +2361,26 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # Something changed (a setting, the theme, the size): the labels
         # are drawn here, the visualizer itself by the GL canvas.
-        if self.show_labels:
+        if self.kind == "waterfall":
+            if self.waterfall_show_axes:
+                cx, cy, scale = self.fit_3d_view(
+                    width, height, self.waterfall_height_scale,
+                    self.waterfall_azimuth, self.waterfall_elevation, self.waterfall_zoom
+                )
+                self.draw_3d_axes(
+                    cr, cx, cy, scale,
+                    self.waterfall_azimuth, self.waterfall_elevation,
+                    z_length=self.waterfall_height_scale, z_label="Level"
+                )
+        elif self.show_labels:
             label_height = height * 0.7 if self.mirror_reflection else height
             self.draw_frequency_labels(cr, width, label_height)
+
+        # The GL side asked for this (the view turned): it's already
+        # drawn.
+        if self._axes_redraw_pending:
+            self._axes_redraw_pending = False
+            return
 
         # Redraw the GL side too, but after this paint: queueing it from
         # inside a draw function stalls the window's frame clock (~1
@@ -2537,6 +2388,19 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if not self._gl_refresh_pending:
             self._gl_refresh_pending = True
             GLib.idle_add(self._refresh_gl_canvas)
+
+    def queue_axes_redraw(self):
+        """The GL canvas turned the view (auto-rotate): redraw the axes
+        layer, outside the GL render, without a GL refresh back."""
+
+        if not self._axes_redraw_pending:
+            self._axes_redraw_pending = True
+            GLib.idle_add(self._redraw_axes)
+
+    def _redraw_axes(self):
+
+        self.drawing_area.queue_draw()
+        return False
 
     def _refresh_gl_canvas(self):
 
@@ -2606,17 +2470,16 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         # 3D surfaces are cached - a *color* change alone doesn't
         # force an immediate full re-render any more. It marks the
-        # colors stale instead; draw_terrain/draw_waterfall re-render
-        # on their own row cadence (every TERRAIN/WATERFALL_FRAME_
+        # colors stale instead; draw_waterfall re-renders
+        # on its own row cadence (every WATERFALL_FRAME_
         # INTERVAL) and pick the new colors up there, at most. Match
         # plus a fast Color Sampling Rate used to re-render the whole
         # surface on every palette update - up to 20x/s at the 0.05s
         # setting, ~38% of a core on Waterfall (see
         # docs/mini-viz-cpu-efficiency.md). Geometry-changing dirty
         # flags (new row, rotation, zoom, resize) still render
-        # straight away via terrain_dirty/waterfall_dirty.
+        # straight away via waterfall_dirty.
         if signature != self.color_signature:
-            self.terrain_colors_stale = True
             self.waterfall_colors_stale = True
 
         self.color_signature = signature
@@ -2647,8 +2510,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
             self.draw_oscilloscope(cr, width, height)
         elif self.kind == "vectorscope":
             self.draw_vector_scope(cr, width, height)
-        elif self.kind == "terrain":
-            self.draw_terrain(cr, width, height)
         elif self.kind == "waterfall":
             self.draw_waterfall(cr, width, height)
         elif self.kind == "pipes":
@@ -4742,25 +4603,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         cr.restore()
 
-    def update_terrain_rows(self):
-
-        bin_count = self.num_bars
-
-        if len(self.spectrum_buffer) != FFT_SIZE:
-            return
-
-        now = time.monotonic()
-
-        if now - self.last_terrain_frame_time < TERRAIN_FRAME_INTERVAL:
-            return
-
-        self.last_terrain_frame_time = now
-
-        magnitudes = self.current_magnitudes()
-
-        self.terrain_rows.append(self.bars_from_magnitudes(magnitudes, bin_count))
-        self.terrain_dirty = True
-
     def fit_3d_view(self, width, height, z_max, azimuth, elevation, zoom):
         """(cx, cy, scale) that fit the whole -1..1 x -1..1 x 0..z_max box
         (plus room for the axis labels) in the window at this angle, so
@@ -4839,9 +4681,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
     def project_3d_point(self, x, y, z, cx, cy, scale, azimuth, elevation):
 
         # A simple oblique/orthographic (not perspective-correct) 3D
-        # projection, shared by every "3D" aux window kind (Terrain,
+        # projection, shared by every "3D" aux window kind (Waterfall,
         # Pipes) - each keeps its own azimuth/elevation state (drag-
-        # to-rotate, see on_terrain_drag_update/on_pipes_drag_update)
+        # to-rotate, see on_waterfall_drag_update/on_pipes_drag_update)
         # and passes it in explicitly rather than this method reading
         # a single shared self.azimuth/elevation, since more than one
         # such window can be open at once. Azimuth rotates around the
@@ -4875,141 +4717,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         rz = ry * sin_e + z * cos_e
 
         return (cx + rx * scale, cy - rz * scale, depth)
-
-    def render_terrain_surface(self, width, height):
-
-        self.terrain_surface, cr = self.reuse_surface(self.terrain_surface, width, height)
-
-        self.paint_background(cr)
-
-        rows = list(self.terrain_rows)
-
-        if not rows:
-            self.terrain_dirty = False
-            self.terrain_colors_stale = False
-            return
-
-        row_count = len(rows)
-        bin_count = len(rows[0])
-
-        cx, cy, scale = self.fit_3d_view(
-            width, height, 1.0, self.terrain_azimuth, self.terrain_elevation, self.terrain_zoom
-        )
-
-        # Every row shares one Y (time/depth) position, so its own
-        # rotated depth (used for the back-to-front sort below) is the
-        # same for every point in it - only the first point's depth
-        # needs computing per row, not one sort key per point.
-        # project_3d_point, inlined (see projection_terms): this runs
-        # for every point of every row on every new row, ~12x a second.
-        xs, cos_a, sin_a, cos_e, sin_e = self.projection_terms(
-            bin_count, cx, cy, scale, self.terrain_azimuth, self.terrain_elevation
-        )
-        ys = self.projection_terms(row_count, cx, cy, scale, 0.0, 0.0)[0]
-        screen_xs = [cx + scale * x * cos_a for x in xs]
-        ry_xs = [x * sin_a for x in xs]
-        z_scale = scale * cos_e
-        projected_rows = []
-
-        for row_index, levels in enumerate(rows):
-
-            y = ys[row_index]
-            x_shift = -scale * y * sin_a
-            ry_y = y * cos_a
-
-            # Baseline (z = 0) first; the ridge is the same points
-            # lifted by each level.
-            base_points = [
-                (sx + x_shift, cy - scale * (ry + ry_y) * sin_e)
-                for sx, ry in zip(screen_xs, ry_xs)
-            ]
-            points = [
-                (bx, by - level * z_scale)
-                for (bx, by), level in zip(base_points, levels)
-            ]
-            row_depth = (ry_xs[0] + ry_y) * cos_e - levels[0] * sin_e
-
-            # This row's own peak (not average) loudness, mapped
-            # through a color scale - a genuine elevation-style color
-            # map (quiet moments read one color, loud ones another)
-            # rather than one flat hue across every ridge regardless
-            # of how loud it was. Peak rather than average
-            # specifically: most individual frequency bins in a row
-            # are quiet at any given moment even when the track isn't,
-            # so averaging across all of them (an earlier version of
-            # this) dragged nearly every row toward the low end of the
-            # scale almost all the time - reported from real use as
-            # "mostly just blue" once Rainbow (a full hue sweep, where
-            # low readings are all blue-violet) became the default
-            # palette. A row's peak - did *any* frequency in it hit
-            # hard - reflects what's actually happening far better.
-            peak_level = max(levels) if levels else 0.0
-            scaled_peak_level = scale_level_for_color(
-                peak_level, self.terrain_color_ceiling
-            )
-
-            if self.terrain_palette != "gradient":
-                row_color = palette_color(self.terrain_palette, scaled_peak_level)
-            else:
-                row_color = gradient_color(
-                    scaled_peak_level, self.terrain_color_lo, self.terrain_color_hi
-                )
-
-            projected_rows.append((row_depth, points, base_points, row_color))
-
-        # Painter's algorithm: farthest rows (smallest depth) drawn
-        # first, nearest (largest depth) drawn last, on top - correct
-        # occlusion for whatever the current camera rotation is,
-        # without needing true hidden-surface removal.
-        projected_rows.sort(key=lambda entry: entry[0])
-
-        for depth, points, base_points, row_color in projected_rows:
-
-            # Filled silhouette under the ridge line, back down to a
-            # flat baseline - an opaque body (not just a wireframe
-            # line) is what lets a nearer row actually occlude a
-            # farther one, the same technique classic ridgeline/
-            # "joy division style" plots use, just projected through a
-            # rotatable camera here instead of stacked flat in 2D.
-            cr.move_to(points[0][0], points[0][1])
-
-            for px, py in points[1:]:
-                cr.line_to(px, py)
-
-            for px, py in reversed(base_points):
-                cr.line_to(px, py)
-
-            cr.close_path()
-
-            # High, mostly-opaque alpha - painter's-algorithm occlusion
-            # only actually works if a nearer row's fill is opaque
-            # enough to hide what's behind it. Darker toward the back
-            # and brighter toward the front as a cheap depth cue on top
-            # of the row's own gradient color, since there's no real
-            # lighting model here.
-            shade = 0.35 + 0.55 * min(1.0, max(0.0, (depth + 1.0) / 2.0))
-            cr.set_source_rgba(
-                row_color[0] * shade,
-                row_color[1] * shade,
-                row_color[2] * shade,
-                0.92
-            )
-            cr.fill_preserve()
-
-            outline_color = ensure_min_brightness(row_color)
-            cr.set_source_rgba(*outline_color, 0.9)
-            cr.set_line_width(1.5)
-            cr.new_path()
-            cr.move_to(points[0][0], points[0][1])
-
-            for px, py in points[1:]:
-                cr.line_to(px, py)
-
-            cr.stroke()
-
-        # Any render picks up the current colors, stale or not.
-        self.terrain_dirty = False
-        self.terrain_colors_stale = False
 
     def draw_3d_axes(
         self, cr, cx, cy, scale, azimuth, elevation, z_length, z_label
@@ -5056,45 +4763,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
             self.draw_text_label(cr, height_end[0] + 4, height_end[1], z_label)
 
-    def draw_terrain(self, cr, width, height):
-
-        self.auto_rotate_step()
-
-        self.update_terrain_rows()
-
-        # Color-only staleness re-renders no faster than the row
-        # cadence (see terrain_colors_stale); everything else renders
-        # immediately.
-        now = time.monotonic()
-
-        if (
-            self.terrain_dirty
-            or self.terrain_surface is None
-            or self.terrain_surface.get_width() != width
-            or self.terrain_surface.get_height() != height
-            or (
-                self.terrain_colors_stale
-                and now - self.terrain_render_time >= TERRAIN_FRAME_INTERVAL
-            )
-        ):
-            self.terrain_render_time = now
-            self.render_terrain_surface(width, height)
-
-        cr.set_source_surface(self.terrain_surface, 0, 0)
-        cr.paint()
-
-        if self.terrain_show_axes:
-
-            cx, cy, scale = self.fit_3d_view(
-                width, height, 1.0, self.terrain_azimuth, self.terrain_elevation, self.terrain_zoom
-            )
-
-            self.draw_3d_axes(
-                cr, cx, cy, scale,
-                self.terrain_azimuth, self.terrain_elevation,
-                z_length=1.0, z_label="Level"
-            )
-
     def update_waterfall_rows(self):
 
         bin_count = self.num_bars
@@ -5112,7 +4780,24 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         magnitudes = self.current_magnitudes()
 
         self.waterfall_rows.append(self.bars_from_magnitudes(magnitudes, bin_count))
+        self.waterfall_append_count += 1
         self.waterfall_dirty = True
+
+    def waterfall_color_key(self):
+
+        lo, hi = self.waterfall_color_lo, self.waterfall_color_hi
+
+        return (
+            self.waterfall_palette, self.color_signature,
+            MAIN_PALETTE_VERSION[0] if self.waterfall_palette == "main" else 0,
+            (lo.red, lo.green, lo.blue), (hi.red, hi.green, hi.blue),
+        )
+
+    def waterfall_lut_color(self, level):
+
+        if self.waterfall_palette != "gradient":
+            return palette_color(self.waterfall_palette, level)
+        return gradient_color(level, self.waterfall_color_lo, self.waterfall_color_hi)
 
     def render_waterfall_surface(self, width, height):
 
@@ -5140,9 +4825,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # before this was added) keeps the original perfectly flat
         # plane, where magnitude reads purely as color; >0 turns it
         # into a genuine height-mapped mesh, requested directly,
-        # without losing the per-cell color/texture that made this a
-        # different thing from Terrain's own height-only ridges in the
-        # first place. One projected grid of points, shared by every
+        # keeping the per-cell color/texture. One projected grid of points, shared by every
         # quad that touches it (each interior point belongs to up to 4
         # neighboring cells) rather than projecting the same corner
         # repeatedly.
@@ -5200,11 +4883,10 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # (row, bin) cell's own color - the same per-cell block-color
         # look the flat 2D Spectrogram already has, just projected
         # through a rotatable oblique camera instead of drawn straight
-        # onto the canvas. Depth-sorted per quad (not per row, unlike
-        # Terrain, since a flat plane's own rotation can put a far
-        # corner of one row closer to the camera than a near corner of
-        # another once azimuth departs from 0) - painter's algorithm
-        # again, same reasoning as Terrain/Pipes.
+        # onto the canvas. Depth-sorted per quad (not per row, since a
+        # flat plane's own rotation can put a far corner of one row
+        # closer to the camera than a near corner of another once
+        # azimuth departs from 0) - painter's algorithm, as Pipes does.
         quads = []
 
         for row_index in range(row_count - 1):
@@ -5277,7 +4959,9 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
 
         self.update_waterfall_rows()
 
-        # Same color-stale cadence gate as draw_terrain above.
+        # Color-only staleness re-renders no faster than the row
+        # cadence (see waterfall_colors_stale); everything else renders
+        # immediately.
         now = time.monotonic()
 
         if (
@@ -5615,7 +5299,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # A wireframe outline of the play field's own boundary - the
         # closest thing to "axes" that make sense for a cube grid a
         # pipe walks around in, rather than literal labeled X/Y/Z
-        # lines the way Terrain/Waterfall get (there's no meaningful
+        # lines the way Waterfall gets (there's no meaningful
         # single "zero" origin here the way there is for a magnitude/
         # frequency/time plot). Drawn fresh every frame, not cached -
         # 12 edges is cheap enough not to bother.
@@ -5717,7 +5401,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
                     ((d1 + d2) / 2, sx1, sy1, sx2, sy2, color, fade_alpha, band)
                 )
 
-        # Painter's algorithm again (see render_terrain_surface) - not
+        # Painter's algorithm, like render_waterfall_surface - not
         # perfect for pipes genuinely crossing in front of/behind one
         # another mid-segment, but a per-segment back-to-front sort
         # reads correctly in the vast majority of cases and is far
@@ -6025,7 +5709,6 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.vector_surface = None
         self.spectrogram_image = None
         self.spectrogram_image_key = None
-        self.terrain_surface = None
         self.waterfall_surface = None
         self._icon_cache_key = None
         self._icon_pixbuf = None
