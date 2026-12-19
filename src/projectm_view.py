@@ -447,6 +447,7 @@ class ProjectMView(Gtk.GLArea):
         self.reactivity = 1.0
         self.loudness_average = 0.0
         self.reactivity_tail = array.array("h")
+        self.log_gain_average = 0.0
         self.mesh_size = (48, 36)
         self.frame_rate_cap = 60         # 0 = every frame the display shows
         self.render_scale = 1.0
@@ -1157,6 +1158,7 @@ class ProjectMView(Gtk.GLArea):
     def set_reactivity(self, reactivity):
 
         self.reactivity = min(3.0, max(0.25, float(reactivity)))
+        self.log_gain_average = 0.0
 
     def set_mesh_size(self, width):
 
@@ -1252,8 +1254,15 @@ class ProjectMView(Gtk.GLArea):
         if self.reactivity == 1.0 or self.loudness_average < 1.0:
             return 1.0
 
-        ratio = level / self.loudness_average
-        return min(8.0, max(0.12, ratio ** (self.reactivity - 1.0)))
+        # Pushing beats up also pushes the gaps between them down, and
+        # most presets follow the smoothed level (bass_att), which then
+        # barely moves - measured: Reactivity 3x took the median bass
+        # presets see from 0.72 to ~0.3. So divide out the gain's own
+        # running geometric mean: the typical level stays put and only
+        # the beats stand out further.
+        log_gain = (self.reactivity - 1.0) * math.log(max(1e-3, level / self.loudness_average))
+        self.log_gain_average = self.log_gain_average * rate + log_gain * (1.0 - rate)
+        return min(8.0, max(0.12, math.exp(log_gain - self.log_gain_average)))
 
     # --- audio ----------------------------------------------------------
 
