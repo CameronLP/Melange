@@ -127,6 +127,11 @@ CASES = [
                                     "xy_line_width": 3.0}),
     ("xy-gonio-points", "xy", {"xy_goniometer": True, "xy_points": 256, "maintain_aspect_ratio": False,
                                "show_labels": True}),
+    ("vectorscope", "vectorscope", {}),
+    ("vectorscope-gradient-big-dots", "vectorscope", {"color_style": "gradient", "line_gradient": "fire",
+                                                      "vector_dot_size": 3.0, "vector_persistence": 0.97}),
+    ("vectorscope-transparent-fixed", "vectorscope", {"background_mode": "transparent",
+                                                      "vector_auto_gain": False, "show_labels": False}),
 ]
 # GLSPIKE_CASES=waterfall,bars runs only the cases whose names start with those.
 if os.environ.get("GLSPIKE_CASES"):
