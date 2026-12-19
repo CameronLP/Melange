@@ -122,6 +122,11 @@ CASES = [
                                                      "scope_gradient_direction": "vertical",
                                                      "scope_line_width": 5.0, "scope_time_base": 2048,
                                                      "scope_trigger": False}),
+    ("xy", "xy", {}),
+    ("xy-straight-gradient", "xy", {"xy_curved": False, "color_style": "gradient", "line_gradient": "candy",
+                                    "xy_line_width": 3.0}),
+    ("xy-gonio-points", "xy", {"xy_goniometer": True, "xy_points": 256, "maintain_aspect_ratio": False,
+                               "show_labels": True}),
 ]
 # GLSPIKE_CASES=waterfall,bars runs only the cases whose names start with those.
 if os.environ.get("GLSPIKE_CASES"):
