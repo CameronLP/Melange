@@ -379,6 +379,61 @@ def dvd_settings() -> list:
     ]
 
 
+def boing_settings() -> list:
+    return [
+        Group("Ball", [
+            Color(attr="boing_color_a", title="Color"),
+            Color(attr="boing_color_b", title="Second Color"),
+            Scale(
+                attr="boing_size",
+                title="Size",
+                min=0.15,
+                max=0.8,
+                step=0.01,
+                format_fn=lambda v: f"{v * 100:.0f}%",
+            ),
+            Toggle(attr="boing_shadow", title="Shadow"),
+        ]),
+        Group("Motion", [
+            Scale(
+                attr="boing_speed",
+                title="Speed",
+                min=0.25,
+                max=3.0,
+                step=0.05,
+                format_fn=format_times,
+            ),
+            Scale(
+                attr="boing_spin",
+                title="Spin",
+                min=0.0,
+                max=3.0,
+                step=0.05,
+                format_fn=format_times,
+            ),
+            Scale(
+                attr="boing_reactivity",
+                title="Audio Reactivity",
+                min=0.0,
+                max=2.5,
+                step=0.05,
+                format_fn=format_times,
+            ),
+        ]),
+        Group("Grid", [
+            Toggle(attr="boing_show_grid", title="Show Grid"),
+            Color(
+                attr="boing_grid_color",
+                title="Grid Color",
+                visible_when=lambda w: w.boing_show_grid,
+                depends_on="boing_show_grid",
+            ),
+        ]),
+        background_group(),
+        window_group(),
+    ]
+
+
 def oscilloscope_settings() -> list:
     return [
         Group("Display", [
@@ -769,6 +824,7 @@ def waterfall_settings() -> list:
 
 KIND_REGISTRY = {
     "dvd": dvd_settings,
+    "boing": boing_settings,
     "oscilloscope": oscilloscope_settings,
     "xy": xy_scope_settings,
     "vectorscope": vectorscope_settings,

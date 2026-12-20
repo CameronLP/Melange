@@ -84,6 +84,7 @@ AUX_WINDOW_ACTIONS = {
     "spectrogram": "show-spectrogram",
     "waterfall": "show-waterfall",
     "dvd": "show-dvd-bounce",
+    "boing": "show-boing-ball",
 }
 
 Gst.init(None)
@@ -5103,6 +5104,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         )),
         ("Fun", (
             ("DVD Bounce", "show-dvd-bounce"),
+            ("Boing Ball", "show-boing-ball"),
         )),
     )
 

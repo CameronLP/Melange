@@ -54,6 +54,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `reverse.py` | Reverse Colors changes the colors actually drawn (Peak, VU, Spectrum, Oscilloscope pixels) and the color table GL builds during a frame |
 | `narrow.py` | Narrow windows: at every width from 100 to 300 px, the visualizer is laid out no wider than the window (the header bar fits) |
 | `fps.py` | FPS counter: off by default; Show FPS Counter shows the frames really drawn per second in the main window and in GL and Cairo mini visualizers (including ones opened later); off hides them all; saved |
+| `boing.py` | Boing Ball: animates on its own timer (moves, spins, bounces, turns at the walls); music raises the bounce and speeds the spin; frame rate changes keep it going; closing stops it |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
 | `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |
