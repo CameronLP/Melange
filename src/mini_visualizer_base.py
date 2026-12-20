@@ -471,6 +471,25 @@ def make_fps_label(margin):
     return label
 
 
+def keep_below_header(label, toolbar_view, header, margin):
+    """Move `label` down below the header bar while it's showing (the
+    content runs under the header, so the readout sat behind it), and
+    back to the corner when it hides."""
+
+    def update(view, *args):
+        offset = 0
+        if view.get_reveal_top_bars() and view.get_extend_content_to_top_edge():
+            offset = header.measure(Gtk.Orientation.VERTICAL, -1)[1]
+        label.set_margin_top(margin + offset)
+
+    # The handler gets the view as its first argument rather than
+    # capturing it, so nothing here holds the view from inside its own
+    # signal (GTK reference cycles Python's GC can't see).
+    toolbar_view.connect("notify::reveal-top-bars", update)
+    toolbar_view.connect("notify::extend-content-to-top-edge", update)
+    update(toolbar_view)
+
+
 class MiniVisualizerWindow(Adw.ApplicationWindow):
 
     # Frames of the visualizer drawn so far, Cairo or GL (the FPS

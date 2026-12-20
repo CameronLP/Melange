@@ -37,7 +37,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
 from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS, MONO_ONLY_AUX_KINDS, SharedSpectrum
-from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT, make_fps_label
+from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT, make_fps_label, keep_below_header
 from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
 from melange.preset_manager import PresetManager
@@ -470,6 +470,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.fps_label = make_fps_label(margin=12)
         webview_overlay.add_overlay(self.fps_label)
+        keep_below_header(self.fps_label, self.toolbar_view, self.headerbar, 12)
 
         # Shown in place of the visualizer while it's turned off (menu >
         # Main Visualizer) to run only the mini visualizers.

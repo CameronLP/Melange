@@ -59,6 +59,7 @@ from melange.mini_visualizer_base import (
     METER_STYLE_CHOICES,
     MiniVisualizerWindow,
     make_fps_label,
+    keep_below_header,
     PALETTE_CHOICES,
     PALETTE_STOPS,
     PEAK_HOLD_COLOR_CHOICES,
@@ -750,6 +751,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         self.fps_label = make_fps_label(margin=6)
         self.fps_label.set_visible(getattr(primary, "show_fps", False))
         content_overlay.add_overlay(self.fps_label)
+        keep_below_header(self.fps_label, self.toolbar_view, self.header, 6)
 
         # GPU drawing (docs/mini-viz-gl-rewrite.md, opt-in for now): the
         # GL canvas draws the visualizer underneath, and drawing_area

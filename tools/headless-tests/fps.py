@@ -54,6 +54,28 @@ def run(win):
             label = win.fps_label if key == "main" else win.aux_windows[key].fps_label
             ok = shown[key] is not None and abs(shown[key] - true[key]) <= max(3, true[key] * 0.25) and true[key] > 1
             check(f"{key}: shows the frames it really draws", label.get_visible() and ok, f"shown {shown[key]}, true {true[key]:.1f}")
+        header_test(); return False
+    # With the header bar showing, the readout must sit below it (the
+    # content runs under the header); hidden, back in the corner.
+    def header_test():
+        aw = win.aux_windows["spectrum"]
+        pairs = [("main", win, win.toolbar_view, win.headerbar, win.fps_label),
+                 ("spectrum", aw, aw.toolbar_view, aw.header, aw.fps_label)]
+        for _, w, view, header, label in pairs: view.set_reveal_top_bars(True)
+        def shown():
+            for name, w, view, header, label in pairs:
+                ok_h, hb = header.compute_bounds(w); ok_l, lb = label.compute_bounds(w)
+                check(f"{name}: below the header bar while it shows", ok_h and ok_l and lb.get_y() >= hb.get_y() + hb.get_height() - 1,
+                      f"label top {lb.get_y():.0f}, header bottom {hb.get_y() + hb.get_height():.0f}")
+                view.set_reveal_top_bars(False)
+            GLib.timeout_add(800, hidden); return False
+        def hidden():
+            for name, w, view, header, label in pairs:
+                ok_l, lb = label.compute_bounds(w)
+                check(f"{name}: back in the corner when the header hides", ok_l and lb.get_y() <= 20, f"label top {lb.get_y():.0f}")
+            finish(); return False
+        GLib.timeout_add(800, shown)
+    def finish():
         win.show_fps_row.set_active(False)
         check("off hides every counter and stops the timer",
               not win.fps_label.get_visible() and not any(aw.fps_label.get_visible() for aw in win.aux_windows.values()) and win.fps_timer is None)
