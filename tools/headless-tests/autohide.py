@@ -1,7 +1,7 @@
-# Fullscreen auto-hide: once the pointer has gone idle and the header bar
-# has hidden, a small synthetic motion event (GTK sends these when the
-# layout under the pointer changes) must not bring the header bar back;
-# real movement must. Can't move a real pointer headless, so this calls
+# Auto-hide: once the pointer has gone idle and a header bar has hidden,
+# a small synthetic motion event (GTK sends these when the layout under
+# the pointer changes) must not bring it back; real movement must. The
+# main window in fullscreen, then a maximized mirror window. Can't move a real pointer headless, so this calls
 # the motion handlers directly.
 import gi, os, sys, traceback
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
@@ -36,8 +36,28 @@ def run(win):
         check("a 2 px synthetic event keeps the header bar hidden", not win.toolbar_view.get_reveal_top_bars())
         win.cursor_hider.on_motion(None, 512, 501); win.mouse_move(None, 512, 501)
         check("real movement brings both back", not win.cursor_hider.hidden and win.toolbar_view.get_reveal_top_bars())
-        print("errors", len(errors), errors[:1], flush=True)
-        print("SUMMARY", f"{sum(results)}/{len(results)} passed", flush=True); os._exit(0)
+        win.unfullscreen()
+        mirror_test()
+    # A maximized mirror window with the pointer resting on it: its header
+    # bar used to hide and come back every few seconds, forever.
+    def mirror_test():
+        win.new_mirror_window_clicked(None, None)
+        m = win.mirror_windows[-1]; m.maximize()
+        def moved():
+            m.mouse_move(None, 400, 300)
+            check("mirror: moving reveals its header bar", m.toolbar_view.get_reveal_top_bars())
+            GLib.timeout_add(3600, hidden)
+            return False
+        def hidden():
+            check("mirror: at rest, its header bar hides", not m.toolbar_view.get_reveal_top_bars())
+            # The synthetic event GTK sends for that layout change.
+            m.mouse_move(None, 400, 300); m.mouse_move(None, 401, 302)
+            check("mirror: synthetic events keep it hidden", not m.toolbar_view.get_reveal_top_bars())
+            m.mouse_move(None, 420, 300)
+            check("mirror: real movement brings it back", m.toolbar_view.get_reveal_top_bars())
+            print("errors", len(errors), errors[:1], flush=True)
+            print("SUMMARY", f"{sum(results)}/{len(results)} passed", flush=True); os._exit(0)
+        GLib.timeout_add(1500, moved)
     GLib.timeout_add(1500, moved)
     return False
 app.connect_after("activate", lambda a: GLib.timeout_add(2500, run, a.get_active_window()))

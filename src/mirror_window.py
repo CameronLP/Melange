@@ -188,10 +188,8 @@ class MirrorWindow(Adw.ApplicationWindow):
 
         # Same auto-hide behavior as the primary window's toolbar -
         # reveal on motion, hide again after a few seconds unless the
-        # pointer is actually over the header bar. No WebKit involved
-        # here (Gtk.Picture doesn't swallow events the way WebKit's own
-        # hit-testing does), so unlike the primary this doesn't need
-        # CAPTURE-phase controllers or a synthetic-motion-event filter.
+        # pointer is actually over the header bar - including the same
+        # small-motion filter (see mouse_move).
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self.mouse_move)
         self.add_controller(motion)
@@ -202,6 +200,7 @@ class MirrorWindow(Adw.ApplicationWindow):
         self.header.add_controller(header_motion)
 
         self.mouse_over_toolbar = False
+        self.last_mouse_pos = None
 
         fullscreen_action = Gio.SimpleAction.new("toggle-fullscreen", None)
 
@@ -375,7 +374,25 @@ class MirrorWindow(Adw.ApplicationWindow):
             self.hide_toolbar
         )
 
+    # GTK sends a small synthetic motion event when the layout under
+    # the pointer changes - including this header bar hiding. With no
+    # filter here, that event revealed the bar again, so with the
+    # pointer resting on a mirror the bar hid and came back every few
+    # seconds, forever (reported on a maximized mirror). Same threshold
+    # as the primary window and FullscreenCursorHider.
+    MOVEMENT_THRESHOLD_PX = FullscreenCursorHider.MOVEMENT_THRESHOLD_PX
+
     def mouse_move(self, controller, x, y):
+
+        if self.last_mouse_pos is not None:
+            last_x, last_y = self.last_mouse_pos
+            if (
+                abs(x - last_x) < self.MOVEMENT_THRESHOLD_PX
+                and abs(y - last_y) < self.MOVEMENT_THRESHOLD_PX
+            ):
+                return
+
+        self.last_mouse_pos = (x, y)
         self.toolbar_view.set_reveal_top_bars(True)
 
         if self.hide_timer:

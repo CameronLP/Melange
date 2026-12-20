@@ -111,6 +111,14 @@
 
 ### Requested 2026-11-25
 
+      - 2026-12-20: new report on the same setup: maximized, the mirror's
+        header bar hid, came back and hid again every few seconds,
+        forever. Cause: the mirror's mouse_move had no small-motion
+        filter, so GTK's synthetic motion event for the header bar's own
+        hiding revealed it again. Fixed with the same 3 px threshold as
+        the main window (autohide.py). The broken/frozen picture above
+        hasn't been seen again in this report; leave this open until
+        it's confirmed gone.
 - [ ] Use the collapsible expander row (`Adw.ExpanderRow`) for progressive
       disclosure in the *main window's* settings too, matching the mini
       visualizers' settings dialogs (`mini_viz_settings.py`). Candidates:
