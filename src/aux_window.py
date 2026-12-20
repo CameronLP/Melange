@@ -147,6 +147,7 @@ from melange.kinds.spectrogram import SpectrogramMixin
 from melange.kinds.waterfall import WaterfallMixin
 from melange.kinds.dvd import DVDMixin
 from melange.kinds.boing import BoingMixin
+from melange.kinds.teapot import TeapotMixin
 
 
 class AuxVisualizerWindow(
@@ -163,6 +164,7 @@ class AuxVisualizerWindow(
     WaterfallMixin,
     DVDMixin,
     BoingMixin,
+    TeapotMixin,
     MiniVisualizerWindow,
 ):
 
@@ -186,6 +188,8 @@ class AuxVisualizerWindow(
             self.set_default_size(480, 320)
         elif kind == "boing":
             self.set_default_size(420, 320)
+        elif kind == "teapot":
+            self.set_default_size(420, 340)
         elif kind == "waterfall":
             self.set_default_size(520, 360)
         elif kind in ("xy", "vectorscope"):
@@ -422,6 +426,9 @@ class AuxVisualizerWindow(
         # Boing Ball (kinds/boing.py).
         self.init_boing_state()
 
+        # Utah Teapot (kinds/teapot.py).
+        self.init_teapot_state()
+
         self.toolbar_view.add_top_bar(self.header)
 
         self.drawing_area = Gtk.DrawingArea()
@@ -524,19 +531,20 @@ class AuxVisualizerWindow(
         # every window's native CSD behavior; it just doesn't get the
         # drag-from-anywhere convenience every other aux window kind
         # has.
-        if kind == "waterfall":
+        # Utah Teapot works the same way (on_teapot_drag_*).
+        if kind in VIEW_KINDS:
 
             rotate_gesture = Gtk.GestureDrag()
             rotate_gesture.set_button(Gdk.BUTTON_PRIMARY)
-            rotate_gesture.connect("drag-begin", self.on_waterfall_drag_begin)
-            rotate_gesture.connect("drag-update", self.on_waterfall_drag_update)
+            rotate_gesture.connect("drag-begin", getattr(self, f"on_{kind}_drag_begin"))
+            rotate_gesture.connect("drag-update", getattr(self, f"on_{kind}_drag_update"))
             rotate_gesture.connect("drag-end", self.on_view_drag_end)
             self.drawing_area.add_controller(rotate_gesture)
 
             zoom_scroll = Gtk.EventControllerScroll.new(
                 Gtk.EventControllerScrollFlags.VERTICAL
             )
-            zoom_scroll.connect("scroll", self.on_waterfall_scroll)
+            zoom_scroll.connect("scroll", self.on_waterfall_scroll)  # just zoom_view: any view kind
             self.drawing_area.add_controller(zoom_scroll)
 
         else:
@@ -743,6 +751,8 @@ class AuxVisualizerWindow(
             )
         elif self.kind == "boing":
             self.start_boing_timer()
+        elif self.kind == "teapot":
+            self.start_teapot_timer()
 
 
         # Built here, not up near settings_button's own construction -
@@ -865,6 +875,8 @@ class AuxVisualizerWindow(
             self.dvd_timer = GLib.timeout_add(self.tick_interval_ms(), self.dvd_tick)
         if self.boing_timer:
             self.start_boing_timer()
+        if self.teapot_timer:
+            self.start_teapot_timer()
 
     def background_changed(self):
 
@@ -1239,7 +1251,7 @@ class AuxVisualizerWindow(
 
         # DVD Bounce moves only on its own timer (dvd_tick), which
         # redraws it: a redraw per audio chunk on top showed nothing new.
-        if self.kind in ("dvd", "boing"):
+        if self.kind in ("dvd", "boing", "teapot"):
             return
 
         if self.frame_rate_cap:
@@ -1405,6 +1417,8 @@ class AuxVisualizerWindow(
             self.color = blended(self.color)
             saved["dvd_color"] = self.dvd_color
             self.dvd_color = blended(self.dvd_color)
+            saved["teapot_color"] = self.teapot_color
+            self.teapot_color = blended(self.teapot_color)
             signatures.append(("solid", round(self.color_sync, 3), MAIN_PALETTE_VERSION[0]))
 
         signature = tuple(signatures)
@@ -1449,6 +1463,8 @@ class AuxVisualizerWindow(
             self.draw_dvd_bounce(cr, width, height)
         elif self.kind == "boing":
             self.draw_boing(cr, width, height)
+        elif self.kind == "teapot":
+            self.draw_teapot(cr, width, height)
         elif self.kind == "oscilloscope":
             self.draw_oscilloscope(cr, width, height)
         elif self.kind == "vectorscope":
@@ -1583,6 +1599,7 @@ class AuxVisualizerWindow(
             GLib.source_remove(self.dvd_timer)
             self.dvd_timer = None
         self.stop_boing_timer()
+        self.stop_teapot_timer()
 
         # Release heavy Cairo surfaces and caches immediately.
         self.vector_surface = None

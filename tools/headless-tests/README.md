@@ -55,6 +55,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `narrow.py` | Narrow windows: at every width from 100 to 300 px, the visualizer is laid out no wider than the window (the header bar fits) |
 | `fps.py` | FPS counter: off by default; Show FPS Counter shows the frames really drawn per second in the main window and in GL and Cairo mini visualizers (including ones opened later); off hides them all; saved |
 | `boing.py` | Boing Ball: animates on its own timer (moves, spins, bounces, turns at the walls); music raises the bounce and speeds the spin; Style, Realistic Bounce and Squash on Impact; frame rate changes keep it going; closing stops it |
+| `teapot.py` | Utah Teapot: turns on its own timer; music spins it faster and a beat makes the lid hop and land; Lid Hops off keeps it shut; loud music makes steam, glow, wobble and a beat pulse, each can be turned off; Match Main Visualizer; standing still doesn't redraw; drag rotates, Reset View restores; Smooth, Flat and Wireframe draw; frame rate changes keep it going; closing stops it |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
 | `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |
