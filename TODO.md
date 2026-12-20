@@ -26,8 +26,8 @@
       controller/hit-testing behaving differently over the WebKit
       surface specifically in fullscreen. Not yet reproduced or
       root-caused in this environment.
-      - 2026-12-20: likely cause found and fixed (not yet confirmed on a
-        real desktop; a pointer can't be moved headless). The header
+      - 2026-12-20: fixed (PR #40), confirmed by the user on the real
+        desktop. The header
         bar's reveal ignored motion under 1 px (set for WebKit, which
         is gone) while FullscreenCursorHider ignores under 3 px: when
         the pointer went idle and the header bar hid, GTK's small
