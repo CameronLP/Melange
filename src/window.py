@@ -1199,15 +1199,17 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.schedule_toolbar_hide()
 
 
-    # WebKit re-synthesizes a "motion" event at the cursor's last
-    # known position on essentially every animation frame the
-    # visualizer renders (confirmed from the log: dozens of events at
-    # an identical x/y, ~60Hz) - completely independent of whether the
-    # mouse actually moved. Reacting to those made the toolbar
-    # perpetually re-reveal itself. The cursor's own real position
-    # genuinely not changing is the one reliable signal that a given
-    # event is one of these synthetic ones rather than real input.
-    MOVEMENT_THRESHOLD_PX = 1
+    # Movement smaller than this doesn't reveal the header bar: the same
+    # threshold as FullscreenCursorHider, for the same reason. GTK sends
+    # small synthetic motion events when the layout under the pointer
+    # changes - including the header bar itself hiding - and with a
+    # smaller threshold here than the cursor hider's, one of those
+    # brought the header bar (and the floating buttons) straight back
+    # while the pointer stayed hidden: in fullscreen they never stayed
+    # hidden with the pointer at rest over the window. (It was 1 px,
+    # set for WebKit's ~60 Hz replayed motion events at an identical
+    # position; WebKit is gone.)
+    MOVEMENT_THRESHOLD_PX = FullscreenCursorHider.MOVEMENT_THRESHOLD_PX
 
     def mouse_move(self, controller, x, y):
 

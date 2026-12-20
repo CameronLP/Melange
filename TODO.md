@@ -8,7 +8,7 @@
       frame. The FFT is already throttled to the 50ms column rate; the
       spectrum+spectrogram "double FFT" question is minor (each FFT is throttled
       and cheap at FFT_SIZE 2048).
-- [ ] **BUG**: In fullscreen, if the mouse cursor comes to rest over
+- [x] **BUG**: In fullscreen, if the mouse cursor comes to rest over
       the window (rather than moving off it or leaving entirely), the
       toolbar/cursor never auto-hides. Reported by the user, not yet
       investigated. The auto-hide path is `mouse_move` ->
@@ -26,6 +26,15 @@
       controller/hit-testing behaving differently over the WebKit
       surface specifically in fullscreen. Not yet reproduced or
       root-caused in this environment.
+      - 2026-12-20: fixed (PR #40), confirmed by the user on the real
+        desktop. The header
+        bar's reveal ignored motion under 1 px (set for WebKit, which
+        is gone) while FullscreenCursorHider ignores under 3 px: when
+        the pointer went idle and the header bar hid, GTK's small
+        synthetic motion event for that layout change brought the
+        header bar and floating buttons straight back, with the pointer
+        still hidden. Both use the 3 px threshold now;
+        tools/headless-tests/autohide.py checks it (main fails it).
 - [ ] Look for any remaining audio-visual latency/lag - the PCM AudioWorklet's unbounded sample queue (main.js) was found and fixed (capped at 50ms, see Done), which was the most likely source of the originally reported ~0.5s pause/resume delay. Not yet re-verified end-to-end, and there are other unexamined points earlier in the pipeline that could still add lag: GStreamer buffer/latency-time on the capture pipeline (start_system_audio, window.py), GLib.idle_add scheduling in on_audio_sample, and WebKit's evaluate_javascript IPC round-trip for each chunk.
       Update 2026-11-24: the JS/AudioWorklet path is gone (Butterchurn
       removed); audio now goes GStreamer -> one bounded buffer ->
@@ -134,11 +143,12 @@
       which sub-settings appear for each style (solid/classic/gradient),
       and whether the grouping reads the same in every kind.
 
-- [ ] Restore the Pipes per-band color pickers (`pipes_band_colors`, a list
+- [x] Restore the Pipes per-band color pickers (`pipes_band_colors`, a list
       of four Gdk.RGBA) — needs a list-aware color descriptor (or splitting
       into four attrs), since the current `Color` setting only sets a whole
       attribute.
-      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md, PR
+        #31), so there's nothing to restore.
 
 - [ ] With the main visualizer off (menu > Main Visualizer), the window
       should act like an ordinary window, since there's nothing to show:
@@ -293,12 +303,13 @@
       vertically in tall windows (draw_meter_pair_stacked) - check that
       layout too.
 - [ ] New mini visualizers: Amiga Boing ball and the Utah teapot.
-- [ ] Pipes colors should have a Main Visualizer option. Today the
+- [x] Pipes colors should have a Main Visualizer option. Today the
       Match Main Visualizer slider blends the four band colors toward
       the main visualizer's palette (apply_effective_colors); a direct
       per-band "Main Visualizer" choice (like Peak Hold Color's) isn't
       there.
-      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md).
+      - 2026-12-19: Pipes was removed (docs/mini-viz-gl-rewrite.md, PR
+        #31), so this no longer applies.
 - [ ] Mini visualizer transparency level slider - requested. This
       existed briefly as "Background Opacity" (commit 49f744b, removed
       in 7b586c6 along with Frosted/Glass Finish after a reported
@@ -323,6 +334,10 @@
       colors, background, persistence) would make fixes like Needle
       mode and new kinds (Boing ball, teapot) much easier. Relates to
       the existing "different graphics library" and shared-FFT entries.
+      - 2026-12-20: the drawing side is done (docs/mini-viz-gl-rewrite.md:
+        six kinds on GL in mini_gl.py, Pipes and Terrain gone), but
+        aux_window.py is still one class for every kind. The split into
+        one module per kind is still open.
 
 - [x] **Done 2026-11-25** (README rewritten after ~/Projects/twine's, new
       docs/screenshots/).
@@ -820,7 +835,7 @@
       seconds (previously would have fired ~3 times) - confirms the
       timer itself stopped ticking, not just that its result kept
       getting silently swallowed.
-- [ ] Disable the 3D mini visualizers (Terrain/Waterfall/Pipes) until
+- [x] Disable the 3D mini visualizers (Terrain/Waterfall/Pipes) until
       their performance can be improved - requested, not implemented.
       Related to the already-logged Mini Visualizer efficiency TODO
       above (no profiling done yet for any of them) - this is a
@@ -831,6 +846,9 @@
         instead. Terrain is merged into Waterfall, Waterfall draws
         with GL (about 4% of a core, down from about 9%), and Pipes is
         due for removal.
+      - 2026-12-20: done that way instead of disabling them: Terrain
+        merged into Waterfall (#25), Pipes removed (#31), Waterfall on
+        GL by default (#33).
 - [ ] FPS counter overlay for visualizers, toggleable - requested, not
       designed. "Including the mini ones" implies both the main
       window and every aux_window.py kind - unclear yet whether this
