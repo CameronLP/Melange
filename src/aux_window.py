@@ -1026,7 +1026,7 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # as the Decay setting elsewhere in this file).
         self.vector_surface = None
         self.vector_persistence = 0.90
-        self.vector_dot_size = 1.2
+        self.vector_dot_size = 2.0
 
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self.mouse_move)

@@ -531,17 +531,20 @@
       400px canvas legitimately pushes that same full-scale sample
       off-canvas, which is expected clipping (same as a real scope
       going off-screen at high gain), not a bug.
-- [ ] TODO: Vector Scope's default Dot Size should be larger -
+- [x] TODO: Vector Scope's default Dot Size should be larger -
       requested, not implemented. Currently self.vector_dot_size
       defaults to 1.2 (aux_window.py), with an existing "Dot Size"
       slider (0.5-4.0) in its settings popover already exposing this -
       just the default value needs bumping, not a new control.
-- [ ] TODO: Now Playing's Lock to Window Size should default on -
+      - 2026-12-20: default now 2.0. Saved windows keep their value.
+- [x] TODO: Now Playing's Lock to Window Size should default on -
       requested, not implemented. self.now_playing_lock_to_window
       (window.py) currently defaults to False; the Scale row/control
       it hides when enabled already exists (see the Now Playing
       settings consolidation above) - just the default value needs
       flipping, not a new control.
+      - 2026-12-20: default now on (Reset All Preferences too). A saved
+        setting is kept.
 - [ ] Now Playing artwork missing for sandboxed (flatpak) players -
       cause found, not fixed. Rufin (app.rufin.rufin, a flatpak) sends
       mpris:artUrl = file:///home/cameron/.var/app/app.rufin.rufin/
