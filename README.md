@@ -146,6 +146,12 @@ otherwise Bluetooth headphones can drop to their low-quality headset profile.
 Each chunk goes to projectM and to every open mini visualizer. Pick a
 different output under Preferences › Audio & Rendering › Audio Source.
 
+Some outputs play sound well after Melange captures it: PipeWire reports
+about 200 ms for Bluetooth earbuds. With Match Output Delay on (the
+default), Melange reads that latency with `pw-dump` and holds the
+captured audio back by the same amount, so the visuals land when you hear
+the sound. Extra Delay fine-tunes it.
+
 ### Mini visualizers
 
 Mini visualizers (`src/aux_window.py`, on top of
@@ -272,6 +278,9 @@ them. One of them takes the screenshots above.
 
 - **The visualizer doesn't react to music:** choose the output you're
   actually listening on under Preferences › Audio & Rendering › Audio Source.
+- **The visuals look early or late against the music:** check that Match
+  Output Delay is on (Preferences › Audio & Rendering) and that it shows a
+  delay for your output, then adjust Extra Delay.
 - **Messages and errors:** run `flatpak run com.cameronlp.Melange` from a
   terminal; Melange prints what it's capturing and any preset errors there.
 - **Resetting:** Preferences › Profiles › Reset All Preferences… and

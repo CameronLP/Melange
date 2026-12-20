@@ -190,6 +190,42 @@ MICROPHONE_SOURCE = "mic"
 # care about recent audio, and the JS PCM queue only keeps 50ms anyway.
 MAX_PENDING_AUDIO_BYTES = 44100 * 4 // 4
 
+# Output delay: wireless (and some other) outputs play audio well
+# after Melange captures it from the sink's monitor - PipeWire reported
+# 195 ms for AAC Bluetooth earbuds (2026-12-20). Captured audio is held
+# back by that much, plus the user's Extra Delay, so the visuals land
+# when the sound is heard. MAX_AUDIO_DELAY_MS bounds the total.
+MAX_AUDIO_DELAY_MS = 1000
+
+
+def output_latency_from_dump(text, sink_name):
+    """(milliseconds, label) for how late `sink_name` plays what it's
+    given, from `pw-dump` output: its Latency param's maxNs (input
+    side). (0.0, label) when it can't be read."""
+
+    try:
+        objects = json.loads(text)
+    except ValueError:
+        return 0.0, "Couldn't read the output's delay"
+
+    for item in objects if isinstance(objects, list) else ():
+        info = item.get("info") or {}
+        props = info.get("props") or {}
+        if props.get("node.name") != sink_name:
+            continue
+        latencies = (info.get("params") or {}).get("Latency") or []
+        ns = max(
+            (p.get("maxNs") or 0 for p in latencies
+             if isinstance(p, dict) and p.get("direction") == "Input"),
+            default=0,
+        )
+        ms = ns / 1e6
+        name = props.get("node.description") or sink_name
+        return ms, (f"{name}: {ms:.0f} ms" if ms >= 1 else f"{name}: no delay")
+
+    return 0.0, "Output not found"
+
+
 # Silence gate: audio whose peak stays at or below SILENCE_PEAK (of
 # 32767, about -78 dBFS: digital silence, allowing for dither) for
 # SILENCE_HOLD_SECONDS stops reaching the mini visualizers.
@@ -690,6 +726,16 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.pending_audio = bytearray()
         self.pending_audio_lock = threading.Lock()
         self.audio_flush_scheduled = False
+        # Output delay (see MAX_AUDIO_DELAY_MS): chunks waiting for their
+        # time, as (due, bytes), oldest first.
+        self.delayed_audio = deque()
+        self.delayed_audio_bytes = 0
+        self.delay_release_scheduled = False
+        self.output_latency_ms = 0.0
+        self.output_latency_label = ""
+        self.audio_delay_match = True
+        self.audio_delay_extra_ms = 0.0
+        self.output_latency_generation = 0
         self.current_sink = None
         self.pinned_sink = None
         self.pactl_event_timer = None
@@ -4526,6 +4572,8 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         audio_group = Adw.PreferencesGroup(title="Audio")
         audio_group.add(self.build_audio_source_control())
+        for row in self.build_audio_delay_controls():
+            audio_group.add(row)
         audio_group.add(self.build_sensitivity_control())
         audio_group.add(self.build_reactivity_control())
 
@@ -6942,6 +6990,8 @@ class MelangeWindow(Adw.ApplicationWindow):
             self.current_sink = MICROPHONE_SOURCE
             source_properties = ""
             print("Capturing the default microphone")
+            # Live sound: nothing to wait for.
+            self.set_output_latency(0.0, "Microphone: no delay")
         else:
             if sink_name is None:
                 sink_name = self.get_default_sink()
@@ -6952,6 +7002,7 @@ class MelangeWindow(Adw.ApplicationWindow):
                 'stream-properties="props,stream.capture.sink=true"'
             )
             print("Capturing monitor of sink:", sink_name)
+            self.detect_output_latency(sink_name)
 
         # target-object must be the sink's own node name, not its
         # ".monitor" name (pipewiresrc only matches real PipeWire node
@@ -7028,36 +7079,179 @@ class MelangeWindow(Adw.ApplicationWindow):
             if ok:
                 data = bytes(mapinfo.data)
                 buffer.unmap(mapinfo)
-
-                # Runs on GStreamer's streaming thread. This used to
-                # GLib.idle_add() a separate callback (holding its own
-                # copy of the chunk) for every chunk, ~24 a second.
-                # Idle callbacks run at the lowest main-loop priority,
-                # so whenever the main thread was busy (e.g. aux
-                # windows redrawing) they piled up without limit -
-                # measured ~49MB in 5 minutes, and the visualizer fed
-                # increasingly stale audio. Now chunks accumulate in
-                # one bounded buffer, oldest audio dropped first, and
-                # at most one flush is scheduled at a time.
-                with self.pending_audio_lock:
-
-                    self.pending_audio.extend(data)
-
-                    excess = len(self.pending_audio) - MAX_PENDING_AUDIO_BYTES
-
-                    if excess > 0:
-                        # Whole stereo S16 frames only (4 bytes), so
-                        # L/R never swap.
-                        del self.pending_audio[:excess + (-excess % 4)]
-
-                    if not self.audio_flush_scheduled:
-                        self.audio_flush_scheduled = True
-                        GLib.idle_add(
-                            self.flush_pending_audio,
-                            priority=GLib.PRIORITY_DEFAULT
-                        )
+                self.receive_audio(data)
 
         return Gst.FlowReturn.OK
+
+    def detect_output_latency(self, sink_name):
+        """Ask PipeWire how late `sink_name` plays its audio (pw-dump,
+        asynchronously), now and again in a few seconds: a Bluetooth
+        output settles its codec, and with it the latency, after it
+        starts."""
+
+        self.output_latency_generation += 1
+        generation = self.output_latency_generation
+
+        def run():
+            if generation != self.output_latency_generation or self.current_sink != sink_name:
+                return False
+            try:
+                process = Gio.Subprocess.new(
+                    ["pw-dump"], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+                )
+            except GLib.Error:
+                self.set_output_latency(0.0, "Couldn't read the output's delay")
+                return False
+
+            def done(proc, result):
+                try:
+                    _, out, _ = proc.communicate_utf8_finish(result)
+                except GLib.Error:
+                    out = ""
+                if generation == self.output_latency_generation and self.current_sink == sink_name:
+                    self.set_output_latency(*output_latency_from_dump(out or "", sink_name))
+
+            process.communicate_utf8_async(None, None, done)
+            return False
+
+        run()
+        GLib.timeout_add_seconds(3, run)
+
+    def set_output_latency(self, ms, label):
+
+        self.output_latency_ms = float(ms)
+        self.output_latency_label = label
+        self.update_audio_delay_row()
+
+    def update_audio_delay_row(self):
+
+        row = getattr(self, "audio_delay_match_row", None)
+        if row is None:
+            return
+        label = self.output_latency_label or "No output"
+        row.set_subtitle(f"{label}. The visuals wait this long, so they land when you hear the sound")
+
+    def build_audio_delay_controls(self):
+        """Match Output Delay (on by default) and Extra Delay: hold the
+        visuals back to match outputs that play late, like Bluetooth."""
+
+        def match_changed(active):
+            self.audio_delay_match = bool(active)
+
+        match = self.build_toggle_row(
+            "Match Output Delay", True, match_changed, store_as="audio_delay_match_row"
+        )
+        self.update_audio_delay_row()
+
+        def extra_changed(value):
+            self.audio_delay_extra_ms = float(value)
+
+        extra = self.build_slider_row(
+            "Extra Delay",
+            -200.0, 400.0, 10.0, 0.0,
+            lambda value: "None" if abs(value) < 1 else f"{value:+.0f} ms",
+            extra_changed,
+            store_as="audio_delay_extra_scale",
+        )
+        extra.set_tooltip_text(
+            "Fine-tune if the visuals still look early (more) or late (less) "
+            "against what you hear."
+        )
+        return match, extra
+
+    def audio_delay_seconds(self):
+        """How long captured audio waits before the visualizers get it."""
+
+        ms = (self.output_latency_ms if self.audio_delay_match else 0.0) + self.audio_delay_extra_ms
+        return max(0.0, min(float(MAX_AUDIO_DELAY_MS), ms)) / 1000.0
+
+    def receive_audio(self, data):
+        """A captured chunk (GStreamer's streaming thread): straight on to
+        the visualizers, or held back by the output delay first."""
+
+        delay = self.audio_delay_seconds()
+
+        if delay <= 0:
+            self.queue_audio(data)
+            return
+
+        with self.pending_audio_lock:
+            self.delayed_audio.append((time.monotonic() + delay, data))
+            self.delayed_audio_bytes += len(data)
+            # Bounded like pending_audio: the delay plus half a second.
+            limit = int((delay + 0.5) * 44100 * 4)
+            while self.delayed_audio_bytes > limit and len(self.delayed_audio) > 1:
+                self.delayed_audio_bytes -= len(self.delayed_audio.popleft()[1])
+            if not self.delay_release_scheduled:
+                self.delay_release_scheduled = True
+                self.schedule_delayed_release()
+
+    def schedule_delayed_release(self):
+        """Wake at the oldest held chunk's time (lock held)."""
+
+        due = self.delayed_audio[0][0]
+        GLib.timeout_add(
+            max(1, int((due - time.monotonic()) * 1000)),
+            self.release_delayed_audio,
+            priority=GLib.PRIORITY_HIGH,
+        )
+
+    def release_delayed_audio(self):
+
+        now = time.monotonic()
+        ready = []
+
+        with self.pending_audio_lock:
+            while self.delayed_audio and self.delayed_audio[0][0] <= now + 0.002:
+                _, chunk = self.delayed_audio.popleft()
+                self.delayed_audio_bytes -= len(chunk)
+                ready.append(chunk)
+            if self.delayed_audio:
+                self.schedule_delayed_release()
+            else:
+                self.delay_release_scheduled = False
+
+        for chunk in ready:
+            self.queue_audio(chunk)
+
+        return False
+
+    def clear_delayed_audio(self):
+
+        with self.pending_audio_lock:
+            self.delayed_audio.clear()
+            self.delayed_audio_bytes = 0
+
+    def queue_audio(self, data):
+        """Hand a chunk to the main thread (any thread)."""
+
+        # Runs on GStreamer's streaming thread. This used to
+        # GLib.idle_add() a separate callback (holding its own
+        # copy of the chunk) for every chunk, ~24 a second.
+        # Idle callbacks run at the lowest main-loop priority,
+        # so whenever the main thread was busy (e.g. aux
+        # windows redrawing) they piled up without limit -
+        # measured ~49MB in 5 minutes, and the visualizer fed
+        # increasingly stale audio. Now chunks accumulate in
+        # one bounded buffer, oldest audio dropped first, and
+        # at most one flush is scheduled at a time.
+        with self.pending_audio_lock:
+
+            self.pending_audio.extend(data)
+
+            excess = len(self.pending_audio) - MAX_PENDING_AUDIO_BYTES
+
+            if excess > 0:
+                # Whole stereo S16 frames only (4 bytes), so
+                # L/R never swap.
+                del self.pending_audio[:excess + (-excess % 4)]
+
+            if not self.audio_flush_scheduled:
+                self.audio_flush_scheduled = True
+                GLib.idle_add(
+                    self.flush_pending_audio,
+                    priority=GLib.PRIORITY_DEFAULT
+                )
 
     def flush_pending_audio(self):
 
@@ -7343,6 +7537,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.teardown_gst_pipeline()
 
         self.current_sink = None
+        self.set_output_latency(0.0, "")
 
     # add_signal_watch() in start_system_audio installs a GSource on
     # the bus that keeps it (and the message handler) alive until
@@ -7350,6 +7545,9 @@ class MelangeWindow(Adw.ApplicationWindow):
     # stop/restart (e.g. each audio device switch) left the old bus and
     # its watch behind.
     def teardown_gst_pipeline(self):
+
+        # Held-back audio from the old source isn't wanted any more.
+        self.clear_delayed_audio()
 
         if not self.gst_pipeline:
             return

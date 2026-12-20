@@ -40,6 +40,14 @@
       removed); audio now goes GStreamer -> one bounded buffer ->
       projectm_pcm_add_int16 on the next frame. Re-check latency against
       that path.
+      - 2026-12-20: found a big one, on the output side: Bluetooth.
+        Reported as the Utah Teapot "not reacting in sync with the bass"
+        on AAC earbuds. PipeWire reports 195 ms latency for that sink
+        (pactl says 0); Melange taps the sink's monitor, before that
+        delay, so every visualizer ran ~0.2 s *early*. Now Match Output
+        Delay (default on) reads the sink's Latency param via pw-dump and
+        holds captured audio back by it, plus Extra Delay. The capture
+        side itself (pipewiresrc quantum, bounded buffer) still unmeasured.
 - [ ] **Reactivity slider doesn't visibly do anything** (Preferences >
       Visualizer, PRs #26/#27/#35). User report 2026-12-20: changing it makes
       no visible difference, while Sensitivity clearly works. Kept for now.
