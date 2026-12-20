@@ -62,9 +62,9 @@ that react to the same audio.
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
   screen. They keep playing while the main window is minimized or covered.
-- **Mini visualizers.** Nine kinds, each in its own small window: VU Meter,
+- **Mini visualizers.** Ten kinds, each in its own small window: VU Meter,
   Peak Meter, Spectrum, Spectrogram, Oscilloscope, X-Y Scope, Vector Scope,
-  3D Waterfall and DVD Bounce.
+  3D Waterfall, DVD Bounce and Boing Ball.
   - Thirteen colour palettes, or colours matched to the main visualizer.
   - Backgrounds that follow the system theme or the main visualizer, or are
     light, dark, transparent or a colour of your own. The Visualizers sidebar

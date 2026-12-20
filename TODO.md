@@ -329,6 +329,14 @@
         (92 px). tools/headless-tests/narrow.py checks every width from
         100 to 300 px (main overflowed at all of them up to ~200 px).
 - [ ] New mini visualizers: Amiga Boing ball and the Utah teapot.
+      - 2026-12-20: Boing Ball done (src/kinds/boing.py; Cairo, on its
+        own timer like DVD Bounce): a checkered ball bouncing in front
+        of a grid, spinning as it rolls; music raises the bounce and
+        speeds the spin. tools/headless-tests/boing.py. The teapot is
+        next.
+- [ ] persist.py fails one check on main: Waterfall's hidden
+      `view_hint_shown` doesn't round-trip ("all settings round-trip").
+      Found 2026-12-20 while adding Boing Ball; not investigated.
 - [x] Pipes colors should have a Main Visualizer option. Today the
       Match Main Visualizer slider blends the four band colors toward
       the main visualizer's palette (apply_effective_colors); a direct

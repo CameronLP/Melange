@@ -146,6 +146,7 @@ from melange.kinds.spectrum import SpectrumMixin
 from melange.kinds.spectrogram import SpectrogramMixin
 from melange.kinds.waterfall import WaterfallMixin
 from melange.kinds.dvd import DVDMixin
+from melange.kinds.boing import BoingMixin
 
 
 class AuxVisualizerWindow(
@@ -161,6 +162,7 @@ class AuxVisualizerWindow(
     SpectrogramMixin,
     WaterfallMixin,
     DVDMixin,
+    BoingMixin,
     MiniVisualizerWindow,
 ):
 
@@ -182,6 +184,8 @@ class AuxVisualizerWindow(
         # windows.
         if kind == "dvd":
             self.set_default_size(480, 320)
+        elif kind == "boing":
+            self.set_default_size(420, 320)
         elif kind == "waterfall":
             self.set_default_size(520, 360)
         elif kind in ("xy", "vectorscope"):
@@ -414,6 +418,9 @@ class AuxVisualizerWindow(
         self.dvd_beat_pulse = 0.0
         self.dvd_beat_cooldown = 0.0
         self.dvd_energy_history = deque(maxlen=60)
+
+        # Boing Ball (kinds/boing.py).
+        self.init_boing_state()
 
         self.toolbar_view.add_top_bar(self.header)
 
@@ -734,6 +741,8 @@ class AuxVisualizerWindow(
             self.dvd_timer = GLib.timeout_add(
                 self.tick_interval_ms(), self.dvd_tick
             )
+        elif self.kind == "boing":
+            self.start_boing_timer()
 
 
         # Built here, not up near settings_button's own construction -
@@ -854,6 +863,8 @@ class AuxVisualizerWindow(
         if self.dvd_timer:
             GLib.source_remove(self.dvd_timer)
             self.dvd_timer = GLib.timeout_add(self.tick_interval_ms(), self.dvd_tick)
+        if self.boing_timer:
+            self.start_boing_timer()
 
     def background_changed(self):
 
@@ -1228,7 +1239,7 @@ class AuxVisualizerWindow(
 
         # DVD Bounce moves only on its own timer (dvd_tick), which
         # redraws it: a redraw per audio chunk on top showed nothing new.
-        if self.kind == "dvd":
+        if self.kind in ("dvd", "boing"):
             return
 
         if self.frame_rate_cap:
@@ -1436,6 +1447,8 @@ class AuxVisualizerWindow(
             self.render_with_optional_mirror(cr, width, height, self.render_spectrogram)
         elif self.kind == "dvd":
             self.draw_dvd_bounce(cr, width, height)
+        elif self.kind == "boing":
+            self.draw_boing(cr, width, height)
         elif self.kind == "oscilloscope":
             self.draw_oscilloscope(cr, width, height)
         elif self.kind == "vectorscope":
@@ -1569,6 +1582,7 @@ class AuxVisualizerWindow(
         if self.dvd_timer:
             GLib.source_remove(self.dvd_timer)
             self.dvd_timer = None
+        self.stop_boing_timer()
 
         # Release heavy Cairo surfaces and caches immediately.
         self.vector_surface = None

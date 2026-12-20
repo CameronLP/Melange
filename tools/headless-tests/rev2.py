@@ -18,7 +18,7 @@ def run(win):
     try:
         fails, checked = [], 0
         for kind in A.AUX_WINDOW_TITLES:
-            if kind == "dvd": continue
+            if kind in ("dvd", "boing"): continue  # no palette
             aw = A.AuxVisualizerWindow(win, kind)
             heat = hasattr(aw, f"{kind}_palette")
             for key, label in B.PALETTE_CHOICES:

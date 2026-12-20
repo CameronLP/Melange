@@ -165,6 +165,7 @@ AUX_WINDOW_TITLES = {
     "waterfall": "3D Waterfall",
     "peak": "Peak Meter",
     "dvd": "DVD Bounce",
+    "boing": "Boing Ball",
 }
 
 

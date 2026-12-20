@@ -87,6 +87,7 @@ kinds_sources = [
   'kinds/waterfall.py',
   'kinds/view3d.py',
   'kinds/dvd.py',
+  'kinds/boing.py',
 ]
 
 install_data(kinds_sources, install_dir: moduledir / 'kinds')
