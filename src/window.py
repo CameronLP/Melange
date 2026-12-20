@@ -273,7 +273,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         # and card width as separate percentages (1.0 = unchanged).
         self.now_playing_text_factor = 1.0
         self.now_playing_width_factor = 1.0
-        self.now_playing_lock_to_window = False
+        self.now_playing_lock_to_window = True
         self.now_playing_text_size = self.NOW_PLAYING_BASE_TEXT_SIZE
         self.now_playing_font_desc = "Sans"
         self.now_playing_width = self.NOW_PLAYING_BASE_WIDTH
