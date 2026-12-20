@@ -74,6 +74,13 @@ that react to the same audio.
 
   Each one draws the sound directly every frame rather than waiting for
   detected beats, so it follows the music reliably.
+  - **Show in One Window** tiles the open mini visualizers in a single
+    window instead of one window each.
+  - **Main Window Shows** puts any mini visualizer in the main window,
+    full size, in place of the main visualizer.
+  - **Layouts** save which mini visualizers are open (with their sizes),
+    whether they share a window, and what the main window shows, so you
+    can switch back with one click.
   - Thirteen colour palettes, or colours matched to the main visualizer.
   - Backgrounds that follow the system theme or the main visualizer, or are
     light, dark, transparent or a colour of your own. The Visualizers sidebar

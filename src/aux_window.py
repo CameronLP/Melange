@@ -137,6 +137,7 @@ from melange.kinds.spectrum import SpectrumMixin
 from melange.kinds.spectrogram import SpectrogramMixin
 from melange.kinds.waterfall import WaterfallMixin
 from melange.kinds.animated import AnimationMixin
+from melange.mini_hosting import HostingMixin
 from melange.kinds.radial import RadialMixin
 from melange.kinds.chroma import ChromaMixin
 from melange.kinds.loudness import LoudnessMixin
@@ -186,10 +187,11 @@ class AuxVisualizerWindow(
     PianoRollMixin,
     RetroMixin,
     AnimationMixin,
+    HostingMixin,
     MiniVisualizerWindow,
 ):
 
-    def __init__(self, primary, kind, **kwargs):
+    def __init__(self, primary, kind, slot=None, **kwargs):
 
         super().__init__(
             application=primary.get_application(),
@@ -420,6 +422,7 @@ class AuxVisualizerWindow(
 
         # The kinds in kinds/animated.py's list (see its docstring).
         self.init_animation_state()
+        self.init_hosting_state(slot)
         self.init_radial_state()
         self.init_chroma_state()
         self.init_loudness_state()
@@ -1063,7 +1066,7 @@ class AuxVisualizerWindow(
 
     def reopen_settings_dialog(self):
 
-        if self.settings_dialog is None and self.get_mapped():
+        if self.settings_dialog is None and (self.get_mapped() or self.is_hosted()):
             self.open_settings_dialog()
 
         return False
@@ -1077,16 +1080,22 @@ class AuxVisualizerWindow(
 
     def on_context_menu_pressed(self, gesture, n_press, x, y):
 
+        # Hosted (grid cell, main window): this window's actions are
+        # "mini." there (mini_hosting.py), and the window-level ones
+        # (compact, fullscreen) don't apply.
+        hosted = self.is_hosted()
+        prefix = "mini" if hosted else "win"
         menu = Gio.Menu()
-        menu.append("Settings", "win.show-settings")
-        menu.append("Compact Mode", "win.compact-mode")
-        menu.append("Fullscreen", "win.toggle-fullscreen")
+        menu.append("Settings", f"{prefix}.show-settings")
+        if not hosted:
+            menu.append("Compact Mode", "win.compact-mode")
+            menu.append("Fullscreen", "win.toggle-fullscreen")
 
         if self.kind in VIEW_KINDS:
-            menu.append("Center View", "win.center-view")
-            menu.append("Reset View", "win.reset-view")
+            menu.append("Center View", f"{prefix}.center-view")
+            menu.append("Reset View", f"{prefix}.reset-view")
 
-        menu.append("Close", "window.close")
+        menu.append("Close", "mini.close-hosted" if hosted else "window.close")
 
         if self.context_menu is not None:
             self.context_menu.unparent()
@@ -1594,7 +1603,7 @@ class AuxVisualizerWindow(
                 for controller in list(widget.observe_controllers()):
                     widget.remove_controller(controller)
 
-        self.primary.aux_window_closed(self.kind)
+        self.primary.aux_window_closed(self.slot, self)
 
         # Same deferred-destroy workaround as MirrorWindow.on_close_request
         # (mirror_window.py) - returning True alone left the window

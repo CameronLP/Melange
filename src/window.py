@@ -36,6 +36,8 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
+from melange.mini_grid import MiniGridWindow
+from melange.mini_visualizer_base import AUX_WINDOW_TITLES
 from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS, MONO_ONLY_AUX_KINDS, SharedSpectrum
 from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT, make_fps_label, keep_below_header
 from melange.now_playing import NowPlayingWatcher
@@ -445,6 +447,12 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         webview_overlay.set_child(visualizer)
 
+        # A mini visualizer's canvas, when one is shown here instead of
+        # projectM (set_main_view, mini_hosting.py).
+        self.main_view_cell = Gtk.Overlay(hexpand=True, vexpand=True)
+        self.main_view_cell.set_visible(False)
+        webview_overlay.add_overlay(self.main_view_cell)
+
         # Dropping .milk files onto the visualizer loads them, same as
         # Load Preset….
         drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
@@ -758,6 +766,13 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.preset_locked = False
         self.paused = False
         self.main_visualizer_on = True
+        # A mini visualizer shown in the main window instead of projectM
+        # (Visualizers > Main Window Shows), or None.
+        self.main_view_kind = None
+        self.mini_together = False
+        self.mini_grid = None
+        self.mini_grid_size = None
+        self.layouts = {}
         self.preset_list_store = None
         self.preset_browser = None
         self.browser_view_stack = None
@@ -1600,7 +1615,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.now_playing_box.set_visible(
             self.now_playing_enabled
-            and self.main_visualizer_on
+            and (self.main_visualizer_on or self.main_view_kind is not None)
             and (self.now_playing_info is not None or self.now_playing_persist_when_idle)
         )
 
@@ -2665,10 +2680,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         # while the preset is locked (requested: a locked view shows no
         # floating buttons; F still toggles the favorite).
         for arrow in (self.prev_arrow_button, self.next_arrow_button):
-            arrow.set_visible(self.show_nav_arrows and not self.preset_locked and self.main_visualizer_on)
+            arrow.set_visible(self.show_nav_arrows and not self.preset_locked and self.projectm_shown)
 
         self.favorite_button.set_visible(
-            self.show_favorite_button and not self.preset_locked and self.main_visualizer_on
+            self.show_favorite_button and not self.preset_locked and self.projectm_shown
         )
 
         buttons = (
@@ -2782,6 +2797,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         # window is gone.
         for aux_window in list(self.aux_windows.values()):
             aux_window.close()
+
+        if self.mini_grid is not None:
+            grid, self.mini_grid = self.mini_grid, None
+            grid.destroy()
 
         # Cancel all pending timers so they don't fire on a closed window.
         for timer_name in (
@@ -2920,8 +2939,14 @@ class MelangeWindow(Adw.ApplicationWindow):
                 aux_window = AuxVisualizerWindow(self, kind)
                 self.apply_mini_viz_background_overrides(aux_window)
                 self.aux_windows[kind] = aux_window
-                aux_window.present()
+                if self.mini_together:
+                    self.ensure_mini_grid().add_mini(aux_window)
+                    self.mini_grid.present()
+                else:
+                    aux_window.present()
 
+            elif self.aux_windows[kind].is_hosted() and self.mini_grid is not None:
+                self.mini_grid.present()
             else:
                 self.aux_windows[kind].present()
 
@@ -2932,14 +2957,209 @@ class MelangeWindow(Adw.ApplicationWindow):
             if aux_window is not None:
                 aux_window.close()
 
-    def aux_window_closed(self, kind):
+    def aux_window_closed(self, slot, window=None):
 
-        self.aux_windows.pop(kind, None)
+        # Only forget the slot if it still holds this window: the main
+        # view and a mini of the same kind are separate windows.
+        if window is None or self.aux_windows.get(slot) is window:
+            self.aux_windows.pop(slot, None)
 
-        action = self.lookup_action(AUX_WINDOW_ACTIONS[kind])
+        if slot == "main":
+            if window is None or window.kind == self.main_view_kind:
+                self.main_view_kind = None
+                self.refresh_main_area()
+                self.sync_main_view_row()
+                self.schedule_settings_save()
+            return
+
+        action = self.lookup_action(AUX_WINDOW_ACTIONS[slot])
 
         if action is not None:
             action.set_state(GLib.Variant("b", False))
+
+        self.schedule_settings_save()
+
+    def set_mini_open(self, kind, open_):
+
+        action = self.lookup_action(AUX_WINDOW_ACTIONS[kind])
+        if action is not None and action.get_state().get_boolean() != open_:
+            action.change_state(GLib.Variant("b", open_))
+
+    # --- Show in One Window (mini_grid.py) -------------------------------
+
+    def ensure_mini_grid(self):
+
+        if self.mini_grid is None:
+            self.mini_grid = MiniGridWindow(self, self.mini_grid_size)
+        return self.mini_grid
+
+    def mini_grid_closed(self, grid):
+
+        if grid is self.mini_grid:
+            if grid.get_width() > 0:
+                self.mini_grid_size = [grid.get_width(), grid.get_height()]
+            self.mini_grid = None
+            self.schedule_settings_save()
+
+    def set_mini_together(self, together):
+        """Move the open mini visualizers into the grid window, or back
+        out into their own windows."""
+
+        together = bool(together)
+        if together == self.mini_together:
+            return
+        self.mini_together = together
+        minis = [aux for slot, aux in self.aux_windows.items() if slot != "main"]
+
+        if together:
+            if minis:
+                grid = self.ensure_mini_grid()
+                for aux in minis:
+                    if aux.get_visible():
+                        aux.set_visible(False)
+                    grid.add_mini(aux)
+                grid.present()
+        else:
+            grid = self.mini_grid
+            if grid is not None:
+                for kind in grid.kinds():
+                    aux = self.aux_windows.get(kind)
+                    grid.remove_mini(kind, give_back=True)
+                    if aux is not None:
+                        aux.present()
+                self.mini_grid = None
+                if grid.get_width() > 0:
+                    self.mini_grid_size = [grid.get_width(), grid.get_height()]
+                grid.destroy()
+
+        row = getattr(self, "mini_together_row", None)
+        if row is not None and row.get_active() != together:
+            row.set_active(together)
+        self.schedule_settings_save()
+
+    # --- Main Window Shows (a mini visualizer instead of projectM) ------
+
+    def set_main_view(self, kind):
+
+        if kind is not None and kind not in AUX_WINDOW_ACTIONS:
+            kind = None
+        current = self.aux_windows.get("main")
+        if current is not None and current.kind != kind:
+            self.aux_windows.pop("main", None)
+            self.main_view_kind = kind     # so its close doesn't reset the row
+            current.close()
+        if kind is not None and (current is None or current.kind != kind):
+            aux = AuxVisualizerWindow(self, kind, slot="main")
+            self.apply_mini_viz_background_overrides(aux)
+            self.aux_windows["main"] = aux
+            aux.lend_canvas(self.main_view_cell)
+        self.main_view_kind = kind
+        self.refresh_main_area()
+        self.update_now_playing_visibility()
+        self.sync_main_view_row()
+        self.schedule_settings_save()
+
+    MAIN_VIEW_KINDS = None
+
+    def main_view_choices(self):
+        """(kind or None, label) for the Main Window Shows row."""
+
+        if self.MAIN_VIEW_KINDS is None:
+            kinds = [action for _, rows in self.VISUALIZER_ROWS for _, action in rows]
+            by_action = {action: kind for kind, action in AUX_WINDOW_ACTIONS.items()}
+            type(self).MAIN_VIEW_KINDS = [by_action[action] for action in kinds if action in by_action]
+        return [(None, "Main Visualizer")] + [(kind, AUX_WINDOW_TITLES[kind]) for kind in self.MAIN_VIEW_KINDS]
+
+    def sync_main_view_row(self):
+
+        row = getattr(self, "main_view_row", None)
+        if row is None:
+            return
+        kinds = [kind for kind, _ in self.main_view_choices()]
+        index = kinds.index(self.main_view_kind) if self.main_view_kind in kinds else 0
+        if row.get_selected() != index:
+            row.set_selected(index)
+
+    # --- Layouts ---------------------------------------------------------
+
+    def current_layout(self):
+
+        minis = {slot: aux for slot, aux in self.aux_windows.items() if slot != "main"}
+        sizes = {}
+        for kind, aux in minis.items():
+            width, height = aux.get_default_size()
+            if width > 0 and height > 0:
+                sizes[kind] = [width, height]
+        return {
+            "kinds": list(minis),
+            "sizes": sizes,
+            "together": self.mini_together,
+            "main_view": self.main_view_kind,
+        }
+
+    def save_layout(self, name):
+
+        name = name.strip()
+        if not name:
+            return
+        self.layouts[name] = self.current_layout()
+        self.rebuild_layouts_group()
+        self.schedule_settings_save()
+        self.show_toast(f"Saved layout “{name}”")
+
+    def delete_layout(self, name):
+
+        self.layouts.pop(name, None)
+        self.rebuild_layouts_group()
+        self.schedule_settings_save()
+
+    def apply_layout(self, name):
+
+        layout = self.layouts.get(name)
+        if not isinstance(layout, dict):
+            return
+        kinds = [k for k in layout.get("kinds", []) if k in AUX_WINDOW_ACTIONS]
+        sizes = layout.get("sizes", {}) if isinstance(layout.get("sizes"), dict) else {}
+
+        for kind in [slot for slot in self.aux_windows if slot != "main"]:
+            if kind not in kinds:
+                self.set_mini_open(kind, False)
+        self.set_mini_together(bool(layout.get("together", False)))
+        for kind in kinds:
+            size = sizes.get(kind)
+            self.set_mini_open(kind, True)
+            aux = self.aux_windows.get(kind)
+            if aux is not None and isinstance(size, list) and len(size) == 2 and not aux.is_maximized():
+                aux.set_default_size(int(size[0]), int(size[1]))
+        main_view = layout.get("main_view")
+        self.set_main_view(main_view if main_view in AUX_WINDOW_ACTIONS else None)
+        self.show_toast(f"Layout “{name}”")
+
+    def rebuild_layouts_group(self):
+
+        group = getattr(self, "layouts_group", None)
+        if group is None:
+            return
+        for row in self.layout_rows:
+            group.remove(row)
+        self.layout_rows = []
+
+        for name in sorted(self.layouts, key=str.casefold):
+            layout = self.layouts[name]
+            count = len(layout.get("kinds", []))
+            parts = [f"{count} mini visualizer{'s' if count != 1 else ''}"]
+            if layout.get("together"):
+                parts.append("in one window")
+            if layout.get("main_view") in AUX_WINDOW_TITLES:
+                parts.append(f"main window: {AUX_WINDOW_TITLES[layout['main_view']]}")
+            row = Adw.ActionRow(title=name, subtitle=", ".join(parts), activatable=True)
+            row.connect("activated", lambda r, name=name: self.apply_layout(name))
+            delete = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Layout", valign=Gtk.Align.CENTER)
+            delete.add_css_class("flat")
+            delete.connect("clicked", lambda b, name=name: self.delete_layout(name))
+            row.add_suffix(delete)
+            group.add(row)
+            self.layout_rows.append(row)
 
     # Whether anything takes colors from the main visualizer: Now
     # Playing following it, or a mini visualizer using Match / a "Main
@@ -3146,25 +3366,36 @@ class MelangeWindow(Adw.ApplicationWindow):
                 self.hide_timer = None
             self.toolbar_view.set_reveal_top_bars(False)
 
+    @property
+    def projectm_shown(self):
+        """projectM is what the main window shows: the Main Visualizer
+        is on and no mini visualizer has taken its place."""
+
+        return self.main_visualizer_on and self.main_view_kind is None
+
     def main_visualizer_changed(self, action, value):
 
         action.set_state(value)
         self.main_visualizer_on = value.get_boolean()
+        self.refresh_main_area()
+
+    def refresh_main_area(self):
 
         if self.projectm_view is not None:
             view = self.projectm_view
-            view.set_paused(self.paused or not self.main_visualizer_on)
+            view.set_paused(self.paused or not self.projectm_shown)
             # Hidden = no frames drawn at all. Pausing normally waits to
             # grab one last frame to freeze on, which a hidden view never
             # draws - so don't wait (it kept asking for redraws), and grab
             # a fresh one when it comes back still paused.
-            view.freeze_pending = self.main_visualizer_on and self.paused
-            view.set_visible(self.main_visualizer_on)
+            view.freeze_pending = self.projectm_shown and self.paused
+            view.set_visible(self.projectm_shown)
             view.queue_render()
 
-        self.main_off_page.set_visible(not self.main_visualizer_on)
-        self.paused_badge.set_visible(self.paused and self.main_visualizer_on)
-        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.main_visualizer_on)
+        self.main_off_page.set_visible(not self.main_visualizer_on and self.main_view_kind is None)
+        self.main_view_cell.set_visible(self.main_view_kind is not None)
+        self.paused_badge.set_visible(self.paused and self.projectm_shown)
+        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.projectm_shown)
         self.set_nav_arrows_visible(self.toolbar_view.get_reveal_top_bars())
         self.update_now_playing_visibility()
 
@@ -3174,10 +3405,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.paused = value.get_boolean()
 
         if self.projectm_view is not None:
-            self.projectm_view.set_paused(self.paused or not self.main_visualizer_on)
+            self.projectm_view.set_paused(self.paused or not self.projectm_shown)
 
-        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.main_visualizer_on)
-        self.paused_badge.set_visible(self.paused and self.main_visualizer_on)
+        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.projectm_shown)
+        self.paused_badge.set_visible(self.paused and self.projectm_shown)
 
         self.show_toast("Paused" if self.paused else "Resumed")
 
@@ -3204,7 +3435,7 @@ class MelangeWindow(Adw.ApplicationWindow):
         # a preset *change* actually happening.
         self.cycling_group.set_sensitive(not self.preset_locked)
 
-        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.main_visualizer_on)
+        self.presets.set_cycle_paused(self.preset_locked or self.paused or not self.projectm_shown)
         self.set_nav_arrows_visible(self.toolbar_view.get_reveal_top_bars())
 
         self.show_toast(
@@ -4436,6 +4667,19 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         if "mini_draw_in_silence" in saved and hasattr(self, "mini_draw_in_silence_row"):
             self.mini_draw_in_silence_row.set_active(bool(saved["mini_draw_in_silence"]))
+
+        if isinstance(saved.get("layouts"), dict):
+            self.layouts = {
+                str(name): layout for name, layout in saved["layouts"].items() if isinstance(layout, dict)
+            }
+            self.rebuild_layouts_group()
+        size = saved.get("mini_grid_size")
+        if isinstance(size, list) and len(size) == 2 and all(isinstance(v, int) and v > 100 for v in size):
+            self.mini_grid_size = size
+        self.set_mini_together(bool(saved.get("mini_together", False)))
+        if saved.get("main_view") in AUX_WINDOW_ACTIONS:
+            # Once the window is up: the canvas needs the overlay mapped.
+            GLib.idle_add(lambda: self.set_main_view(saved["main_view"]) and False)
         self._update_main_bg_style_visibility()
 
         if "now_playing_art_override" in saved:
@@ -4504,6 +4748,14 @@ class MelangeWindow(Adw.ApplicationWindow):
             "sync_mini_bg_apply": self.bg_apply_row.get_active() if hasattr(self, "bg_apply_row") else False,
             "color_sample_interval": self.color_sample_interval,
             "mini_draw_in_silence": self.mini_draw_in_silence,
+            "mini_together": self.mini_together,
+            "mini_grid_size": (
+                [self.mini_grid.get_width(), self.mini_grid.get_height()]
+                if self.mini_grid is not None and self.mini_grid.get_width() > 0
+                else self.mini_grid_size
+            ),
+            "main_view": self.main_view_kind,
+            "layouts": self.layouts,
             "now_playing_art_override": self.now_playing_art_override_path,
         }
 
@@ -5215,7 +5467,41 @@ class MelangeWindow(Adw.ApplicationWindow):
             title="Mini Visualizers",
             description="Small extra windows that react to the same audio."
         )
+
+        self.mini_together_row = Adw.SwitchRow(
+            title="Show in One Window",
+            subtitle="Tile the open mini visualizers in a single window",
+        )
+        self.mini_together_row.set_active(self.mini_together)
+        self.mini_together_row.connect("notify::active", lambda row, p: self.set_mini_together(row.get_active()))
+        intro.add(self.mini_together_row)
+
+        self.main_view_row = Adw.ComboRow(
+            title="Main Window Shows",
+            subtitle="The main visualizer, or any mini visualizer full size",
+            model=Gtk.StringList.new([label for _, label in self.main_view_choices()]),
+        )
+        self.sync_main_view_row()
+        self.main_view_row.connect(
+            "notify::selected",
+            lambda row, p: self.set_main_view(self.main_view_choices()[row.get_selected()][0])
+            if self.main_view_choices()[row.get_selected()][0] != self.main_view_kind else None
+        )
+        intro.add(self.main_view_row)
         page.add(intro)
+
+        # Layouts: which mini visualizers are open (and their sizes), one
+        # window or many, and what the main window shows - saved by name.
+        self.layouts_group = Adw.PreferencesGroup(
+            title="Layouts",
+            description="Save which mini visualizers are open, then switch back with one click.",
+        )
+        save_row = Adw.EntryRow(title="Save Current Layout As…", show_apply_button=True)
+        save_row.connect("apply", lambda row: (self.save_layout(row.get_text()), row.set_text("")))
+        self.layouts_group.add(save_row)
+        self.layout_rows = []
+        self.rebuild_layouts_group()
+        page.add(self.layouts_group)
 
         for title, rows in self.VISUALIZER_ROWS:
             group = Adw.PreferencesGroup(title=title)
@@ -6890,7 +7176,7 @@ class MelangeWindow(Adw.ApplicationWindow):
     # change preset (see ProjectMView.apply_settings).
     def on_projectm_beat(self):
 
-        if self.preset_locked or self.paused or not self.main_visualizer_on:
+        if self.preset_locked or self.paused or not self.projectm_shown:
             return
 
         self.presets.next()
