@@ -280,15 +280,14 @@ def random_bounce_color():
     return color
 
 
-# Every aux window is handed the very same left/right list objects per
-# audio chunk (window.py forward_audio_to_aux_windows), and VU and DVD
-# each took the RMS of both on every draw - so the last few
+# RMS of one channel's chunk (VU meter, DVD Bounce). math.sumprod
+# loops in C, ~5x faster than summing squares in a generator.
 def rms(samples):
 
     if not samples:
         return 0.0
 
-    return math.sqrt(sum(s * s for s in samples) / len(samples))
+    return math.sqrt(math.sumprod(samples, samples) / len(samples))
 
 
 # Bit-reversal permutation and twiddle factors per FFT length, built
@@ -2017,6 +2016,11 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         if self.kind == "oscilloscope":
             self.scope_left.extend(left)
             self.scope_right.extend(right)
+
+        # DVD Bounce moves only on its own timer (dvd_tick), which
+        # redraws it: a redraw per audio chunk on top showed nothing new.
+        if self.kind == "dvd":
+            return
 
         if self.frame_rate_cap:
             now = time.monotonic()
