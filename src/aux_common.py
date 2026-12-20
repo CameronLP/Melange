@@ -440,6 +440,79 @@ def spectrum_magnitudes(buffer):
     return list(map(math.hypot, pairs[0::2], pairs[1::2]))
 
 
+class BassOnsetDetector:
+    """Beats as onsets in the bass: the rise in log-compressed FFT
+    magnitude over 30-120 Hz from one audio chunk to the next (spectral
+    flux), counted when it's `k` standard deviations above its average
+    over the last ~1.5 s, at most every COOLDOWN seconds. Fed once per
+    chunk (push_audio), not per frame.
+
+    Measured on real music (2026-12-20, one-minute excerpts, scored by
+    how tightly the hits line up with each track's tempo, 0..1): it
+    follows a steady loud kick, where "louder than the last second's
+    average" (DVD Bounce's energy threshold) sees almost nothing - 2
+    beats a minute on a hardcore track (0.00) vs 142 (0.78) - and is
+    tighter on indie rock (0.67 -> 0.83) and other hardcore (0.79 ->
+    0.89). Soft, bass-guitar-heavy pop stays loose (0.42 -> 0.46)."""
+
+    LOW_HZ, HIGH_HZ = 30, 120
+    COOLDOWN = 0.25
+    HISTORY = 64  # chunks, ~1.5 s
+    # Flux below this is never a beat: a steady tone's window leakage
+    # wobbles up to ~0.7 between chunks (8 false beats in 3 s at 0.5),
+    # a kick rises by several. 1.5 left the real-music results as they
+    # were.
+    FLOOR = 1.5
+
+    def __init__(self):
+
+        self.buffer = deque([0.0] * FFT_SIZE, maxlen=FFT_SIZE)
+        self.low = max(1, int(self.LOW_HZ * FFT_SIZE / SAMPLE_RATE))
+        self.high = int(self.HIGH_HZ * FFT_SIZE / SAMPLE_RATE) + 1
+        self.previous = None
+        self.history = deque(maxlen=self.HISTORY)
+        self.last_flux = 0.0
+        self.last_beat = -math.inf
+        self.clock = 0.0
+
+    def push(self, left, right, sensitivity=1.4):
+        """Feed one chunk; whether a beat starts in it. `sensitivity`
+        is the Beat Sensitivity setting (1.05-2.5): 1.4 -> 1.5 sd."""
+
+        count = min(len(left), len(right))
+        if not count:
+            return False
+        self.buffer.extend([(l + r) * 0.5 for l, r in zip(left, right)])
+        self.clock += count / SAMPLE_RATE
+
+        bins = spectrum_magnitudes(list(self.buffer))[self.low:self.high]
+        levels = [math.log1p(m * 10.0) for m in bins]
+        previous, self.previous = self.previous, levels
+        if previous is None:
+            return False
+        flux = sum(max(0.0, a - b) for a, b in zip(levels, previous))
+
+        history = self.history
+        if len(history) > 2:
+            mean = sum(history) / len(history)
+            spread = math.sqrt(sum((f - mean) ** 2 for f in history) / len(history))
+        else:
+            mean = spread = math.inf
+        history.append(flux)
+
+        rising, self.last_flux = flux >= self.last_flux, flux
+        k = 1.0 + 1.25 * (sensitivity - 1.0)
+        if (
+            rising
+            and flux > self.FLOOR
+            and flux > mean + k * spread
+            and self.clock - self.last_beat >= self.COOLDOWN
+        ):
+            self.last_beat = self.clock
+            return True
+        return False
+
+
 class SharedSpectrum:
     """The FFT of the forwarder's shared mono buffer, computed the first
     time a window asks for it after a new chunk. Chunks arrive ~43 times

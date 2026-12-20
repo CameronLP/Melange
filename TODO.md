@@ -347,6 +347,14 @@
         3D Waterfall (drag/zoom/pan/Reset View). Music spins it
         faster, the lid hops on beats. tools/headless-tests/teapot.py.
         Both new kinds done.
+      - 2026-12-20: "doesn't reliably react to beats, the lid doesn't
+        hop often" (reported). Its beats used DVD Bounce's energy
+        threshold (louder than the last second's average), run per
+        frame: blind to a steady loud kick (2 beats/min on a hardcore
+        track). Now BassOnsetDetector (aux_common): 30-120 Hz spectral
+        flux, mean + k sd, once per chunk; measured on four real
+        excerpts, see its docstring. DVD Bounce still uses the old
+        one.
 - [x] persist.py fails one check on main: Waterfall's hidden
       `view_hint_shown` doesn't round-trip ("all settings round-trip").
       Found 2026-12-20 while adding Boing Ball; not investigated.

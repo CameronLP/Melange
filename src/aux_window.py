@@ -1249,6 +1249,10 @@ class AuxVisualizerWindow(
             self.scope_left.extend(left)
             self.scope_right.extend(right)
 
+        # Utah Teapot's beats: once per chunk, picked up by its tick.
+        if self.kind == "teapot":
+            self.teapot_hear(left, right)
+
         # DVD Bounce moves only on its own timer (dvd_tick), which
         # redraws it: a redraw per audio chunk on top showed nothing new.
         if self.kind in ("dvd", "boing", "teapot"):
