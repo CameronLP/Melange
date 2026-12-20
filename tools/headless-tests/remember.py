@@ -58,7 +58,7 @@ def run(win):
         check("Now Playing and Shuffle restored", win.lookup_action("now-playing-enabled").get_state().get_boolean() and win.lookup_action("shuffle-preset").get_state().get_boolean() == shuffle)
         check("window size restored", win.get_default_size() == (1000, 640), str(win.get_default_size()))
         win.reset_preferences()
-        check("Reset All Preferences still goes to the real defaults", win.sensitivity_scale.get_value() != 2.5 and win.framerate_scale.get_value() == 61 and not win.now_playing_outline)
+        check("Reset All Preferences still goes to the real defaults", win.sensitivity_scale.get_value() != 2.5 and win.framerate_scale.get_value() == 60 and not win.now_playing_outline)
         print("SUMMARY", f"{sum(results)}/{len(results)} passed", flush=True); os._exit(0)
     return False
 app.connect_after("activate", lambda a: GLib.timeout_add(500, run, a.get_active_window()))

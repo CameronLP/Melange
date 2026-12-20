@@ -21,8 +21,8 @@ def run(win):
     if win.projectm_view is None or not win.projectm_view.size_known: return True
     o = A.AuxVisualizerWindow(win, "oscilloscope"); o.show_labels = False; o.background_mode = "black"
     s = [math.sin(i * 0.05) * 0.7 for i in range(2048)]; o.push_audio(s, s)
-    thin = lit(o); o.settings_rows["Line Width"].get_activatable_widget() if False else None
-    scale = next(w for w in o.iter_widgets(o.settings_rows["Line Width"]) if isinstance(w, Gtk.Scale)); scale.set_value(4.0)
+    thin = lit(o); o.open_settings_dialog()   # builds settings_rows (keyed by attribute)
+    scale = next(w for w in o.iter_widgets(o.settings_rows["scope_line_width"]) if isinstance(w, Gtk.Scale)); scale.set_value(4.0)
     thick = lit(o)
     check("Oscilloscope Line Width thickens the trace", o.scope_line_width == 4.0 and thick > thin * 2, f"{thin} -> {thick} lit px")
     p = A.AuxVisualizerWindow(win, "dvd"); p.present()

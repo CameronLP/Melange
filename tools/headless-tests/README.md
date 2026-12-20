@@ -26,6 +26,15 @@ env -u DISPLAY WAYLAND_DISPLAY=melange-headless \
 Then stop that mutter, and any Melange instances the test started
 (`flatpak ps`, `flatpak kill <instance>`). Don't kill your own Melange.
 
+A few scripts run in phases, to check that something survives a
+restart. Run them once per phase, in order, with the same `OUT` and an
+extra `--env=PHASE=...`:
+
+| Script | Phases, in order |
+| --- | --- |
+| `remember.py` | `1`, `2` |
+| `periodic.py` | `fresh`, `reopen`; then `old` with a fresh `OUT` |
+
 Some scripts expect audio. For silent audio, make a null sink and feed it
 noise, then point Melange's audio source at it:
 
