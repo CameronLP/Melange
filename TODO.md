@@ -31,6 +31,18 @@
       removed); audio now goes GStreamer -> one bounded buffer ->
       projectm_pcm_add_int16 on the next frame. Re-check latency against
       that path.
+- [ ] **Reactivity slider doesn't visibly do anything** (Preferences >
+      Visualizer, PRs #26/#27/#35). User report 2026-12-20: changing it makes
+      no visible difference, while Sensitivity clearly works. Kept for now.
+      How it works: `_bass_level()` (projectm_view.py) measures bass below
+      250 Hz with a 512-point FFT, and `reactivity_gain` scales the PCM
+      around a ~4 s running average, normalised so the typical level stays
+      the same (#27). Probe measurements showed projectM's bass/bass_att do
+      move, but evidently not enough to see. Options: make it act like
+      Sensitivity but only on beats (scale the PCM harder on detected
+      transients), widen the range past 3x, or remove it. Note
+      `projectm_set_beat_sensitivity` is a no-op in projectM 4.1.8 (stored,
+      never read), so it can't be built on that.
 - [ ] Some presets still don't seem to react much to audio - real bugs affecting reactivity have already been found and fixed (mono/stereo interleaving corruption, PCM worklet chunk truncation, unbounded queue latency - see Done), but the complaint has resurfaced since. Worth checking again whether this is a genuine remaining bug or just preset-design diversity (many community MilkDrop/Butterchurn presets are deliberately more ambient/subtle than others) - not yet determined which.
       Update 2026-11-24: now on native projectM with the original .milk
       presets - the Butterchurn converter is no longer a possible cause.
