@@ -1120,9 +1120,15 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
     def mode_color(self, level):
         """Trace/bar color at 0..1 for the current non-solid Color Mode."""
 
-        if self.reverse_colors:
+        # While a frame draws (effective_colors), color_mode is this
+        # window's effective palette, already reversed: flipping the
+        # level as well cancelled Reverse Colors out on every Cairo
+        # kind that colors through here (the Peak meter, Spectrum bars,
+        # the scopes...).
+        mode = self.color_mode
+        if self.reverse_colors and not str(mode).startswith("effective-"):
             level = 1.0 - level
-        return palette_color(self.color_mode, level)
+        return palette_color(mode, level)
 
     def rounded_rect_path(self, cr, x, y, w, h, r):
 

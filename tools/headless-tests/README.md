@@ -51,6 +51,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `glspike.py` | GPU mini visualizers (phase 1): Cairo vs GL screenshots, picture difference and CPU per Spectrum/Spectrogram setup (not PASS/FAIL) |
 | `silence.py` | Silence gate: mini visualizers hold their last frame after 3 s of digital silence, resume on sound; Keep Drawing During Silence keeps them going and is saved |
 | `autohide.py` | Fullscreen: once the pointer is idle and the header bar has hidden, a 2 px synthetic motion event keeps both hidden; real movement brings them back |
+| `reverse.py` | Reverse Colors changes the colors actually drawn (Peak, VU, Spectrum, Oscilloscope pixels) and the color table GL builds during a frame |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
 | `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |

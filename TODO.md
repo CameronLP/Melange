@@ -134,9 +134,16 @@
       it except when VU/Spectrum are in LED mode (or drop it to a single
       line style).
 
-- [ ] Peak meter "Reverse Colors" doesn't work — the shared `reverse_colors`
+- [x] Peak meter "Reverse Colors" doesn't work — the shared `reverse_colors`
       toggle has no effect on the Peak meter (investigate why; likely the
       peak rendering path never reads `reverse_colors`).
+      - 2026-12-20: fixed, and it wasn't only the Peak meter: Reverse
+        Colors changed nothing on screen for any kind coloring through
+        mode_color (Peak, VU, Spectrum, the scopes; Cairo and GL). While
+        a frame draws, color_mode is the effective palette, already
+        reversed, and mode_color flipped the level a second time.
+        rev2.py only checked the palette table, so it never noticed;
+        tools/headless-tests/reverse.py checks the drawn colors.
 
 - [ ] Review the Color Style group's organization and its show/hide
       (appearing) patterns across *all* mini-visualizers for consistency —
