@@ -56,7 +56,7 @@
       Update 2026-11-24: now on native projectM with the original .milk
       presets - the Butterchurn converter is no longer a possible cause.
       Re-check with projectM.
-- [ ] **UNRESOLVED**: mirror window (mirror_window.py, see Done for
+- [x] **UNRESOLVED**: mirror window (mirror_window.py, see Done for
       the feature itself) shows broken/frozen content when maximized
       on a specific real setup - a 1080p secondary monitor rotated 90
       degrees. Confirmed (via the user, since this environment has no
@@ -117,8 +117,10 @@
         filter, so GTK's synthetic motion event for the header bar's own
         hiding revealed it again. Fixed with the same 3 px threshold as
         the main window (autohide.py). The broken/frozen picture above
-        hasn't been seen again in this report; leave this open until
-        it's confirmed gone.
+        hasn't been seen again in this report.
+      - 2026-12-20: confirmed by the user on the rotated screen: the
+        maximized mirror's picture is right and its header bar stays
+        hidden. Closed.
 - [ ] Use the collapsible expander row (`Adw.ExpanderRow`) for progressive
       disclosure in the *main window's* settings too, matching the mini
       visualizers' settings dialogs (`mini_viz_settings.py`). Candidates:
