@@ -30,7 +30,7 @@ from gi.repository import Gdk, GLib
 
 from melange.aux_common import VU_GAIN, rms
 from melange.kinds.teapot_data import TEAPOT_PATCHES, TEAPOT_POINTS
-from melange.mini_visualizer_base import VIEW_DEFAULTS
+from melange.mini_visualizer_base import MAIN_PALETTE_VERSION, VIEW_DEFAULTS
 
 
 # Camera distance for the perspective, in teapot radii (the model is
@@ -233,6 +233,7 @@ class TeapotMixin:
         self.teapot_beat_cooldown = 0.0
         self.teapot_energy_history = deque(maxlen=60)
         self.teapot_timer = None
+        self.teapot_drawn_palette = None
 
     # --- motion ---------------------------------------------------------
 
@@ -283,6 +284,11 @@ class TeapotMixin:
             self.teapot_lid = max(0.0, self.teapot_lid + self.teapot_lid_velocity * dt)
             if self.teapot_lid == 0.0:
                 self.teapot_lid_velocity = 0.0
+            moved = True
+
+        # Matching the main visualizer: its color moved.
+        if self.color_sync > 0 and self.teapot_drawn_palette != MAIN_PALETTE_VERSION[0]:
+            self.teapot_drawn_palette = MAIN_PALETTE_VERSION[0]
             moved = True
 
         # Nothing changes while it stands still: don't redraw.

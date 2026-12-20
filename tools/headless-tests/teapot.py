@@ -61,6 +61,25 @@ def run(win):
         GLib.timeout_add(600, idle_end, frames); return False
     def idle_end(frames):
         check("standing still doesn't redraw", aw.frames_drawn - frames <= 1, f"{aw.frames_drawn - frames} frames in 0.6 s")
+        # Match Main Visualizer: still standing still, the main color
+        # changes -> it redraws in the blended color; its own color is kept.
+        from melange import mini_visualizer_base as B
+        aw.color_sync = 1.0; aw.teapot_style = "flat"
+        B.MAIN_DOMINANT[0] = (1.0, 0.2, 0.1); B.MAIN_PALETTE_VERSION[0] += 1
+        frames = aw.frames_drawn
+        GLib.timeout_add(300, matched, frames); return False
+    def matched(frames):
+        from melange.kind_settings import KIND_REGISTRY
+        check("Match Main Visualizer: redraws when the main color changes, even standing still", aw.frames_drawn > frames, f"{aw.frames_drawn - frames} frames")
+        own = (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue)
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
+        aw.draw_with_colors(aw.drawing_area, cairo.Context(surf), 300, 240); surf.flush()
+        data = surf.get_data(); i = (130 * 300 + 150) * 4; b, g, r = data[i], data[i + 1], data[i + 2]  # body, BGRA
+        check("Match Main Visualizer: drawn in the main color, own color kept",
+              r > b + 40 and own == (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue), f"body RGB {r},{g},{b}")
+        attrs = [s.attr for group in KIND_REGISTRY["teapot"]() for s in group.all_settings()]
+        check("Match Main Visualizer row in its settings", "color_sync" in attrs)
+        aw.color_sync = 0.0; aw.teapot_style = "smooth"
         aw.teapot_spin_speed = 25.0
         # Drag: rotate, then Reset View.
         az, el = aw.teapot_azimuth, aw.teapot_elevation

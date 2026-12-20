@@ -455,6 +455,15 @@ def teapot_settings() -> list:
                 options=[("smooth", "Smooth"), ("flat", "Flat"), ("wireframe", "Wireframe")],
             ),
             Color(attr="teapot_color", title="Color"),
+            Scale(
+                attr="color_sync",
+                title="Match Main Visualizer",
+                subtitle="Blend the color toward the main visualizer's",
+                min=0.0,
+                max=1.0,
+                step=0.05,
+                format_fn=lambda v: f"{v:.0%}",
+            ),
             Toggle(
                 attr="teapot_glossy",
                 title="Glossy",

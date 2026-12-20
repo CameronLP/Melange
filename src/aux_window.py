@@ -1417,6 +1417,8 @@ class AuxVisualizerWindow(
             self.color = blended(self.color)
             saved["dvd_color"] = self.dvd_color
             self.dvd_color = blended(self.dvd_color)
+            saved["teapot_color"] = self.teapot_color
+            self.teapot_color = blended(self.teapot_color)
             signatures.append(("solid", round(self.color_sync, 3), MAIN_PALETTE_VERSION[0]))
 
         signature = tuple(signatures)
