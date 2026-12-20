@@ -97,6 +97,12 @@ kinds_sources = [
   'kinds/dynamics.py',
   'kinds/tuner.py',
   'kinds/fountain.py',
+  'kinds/starfield.py',
+  'kinds/terrain.py',
+  'kinds/polar.py',
+  'kinds/bloom.py',
+  'kinds/pianoroll.py',
+  'kinds/retro.py',
   'kinds/view3d.py',
 ]
 

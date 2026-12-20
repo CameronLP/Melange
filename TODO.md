@@ -4528,3 +4528,5 @@
   Loudness History, Speaker, Stereo Field, Frequency Rings, Lissajous
   Trails, Tunnel, Dynamics Meter, Tuner, Particle Fountain. Same core
   settings as the rest (Colors with Match, Background, Window).
+- [x] 2026-12-20: six more: Starfield, Audio Terrain, Polar Waveform,
+  Spectral Bloom, Piano Roll, Retro Meters (25 kinds now).

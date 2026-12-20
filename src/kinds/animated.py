@@ -30,6 +30,8 @@ and per-kind hooks the window calls by name:
 
 import time
 
+import cairo
+
 from gi.repository import GLib
 
 from melange.aux_common import ANIMATED_AUX_KINDS
@@ -111,6 +113,21 @@ class AnimationMixin:
         if mode == "solid":
             return (self.color.red, self.color.green, self.color.blue)
         return self.mode_color(min(1.0, max(0.0, position)))
+
+    def fill_with_background(self, cr):
+        """Fill the current path with the background - cleared when it's
+        transparent - to hide what's behind it (Audio Terrain's ridges)."""
+
+        rgb = self.background_rgb()
+        if rgb is None:
+            cr.save()
+            cr.set_operator(cairo.OPERATOR_SOURCE)
+            cr.set_source_rgba(0, 0, 0, 0)
+            cr.fill()
+            cr.restore()
+        else:
+            cr.set_source_rgb(*rgb)
+            cr.fill()
 
     @staticmethod
     def frame_dt(last, now, limit=0.1):

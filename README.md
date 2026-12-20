@@ -62,13 +62,15 @@ that react to the same audio.
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
   screen. They keep playing while the main window is minimized or covered.
-- **Mini visualizers.** Nineteen kinds, each in its own small window:
-  - Meters: VU Meter, Peak Meter, Loudness History, Dynamics Meter and Tuner.
-  - Scopes: X-Y Scope, Oscilloscope, Vector Scope, Lissajous Trails and
-    Stereo Field.
+- **Mini visualizers.** Twenty-five kinds, each in its own small window:
+  - Meters: VU Meter, Peak Meter, Loudness History, Dynamics Meter, Tuner and
+    Retro Meters.
+  - Scopes: X-Y Scope, Oscilloscope, Vector Scope, Lissajous Trails, Stereo
+    Field and Polar Waveform.
   - Spectrum: Spectrum, Spectrogram, 3D Waterfall, Radial Spectrum, Frequency
-    Rings and Chromagram (which notes are playing).
-  - Animated: Speaker, Tunnel and Particle Fountain.
+    Rings, Chromagram (which notes are playing) and Piano Roll.
+  - Animated: Speaker, Tunnel, Particle Fountain, Starfield, Audio Terrain
+    and Spectral Bloom.
 
   Each one draws the sound directly every frame rather than waiting for
   detected beats, so it follows the music reliably.
