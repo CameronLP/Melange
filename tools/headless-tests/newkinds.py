@@ -13,7 +13,7 @@ if not os.environ.get("MELANGE_MINI_RENDERER"):
     os.environ["MELANGE_MINI_RENDERER"] = "cairo"
 from melange.main import MelangeApplication
 from melange import aux_window as A
-from melange.aux_common import NEW_AUX_KINDS, log_bands
+from melange.aux_common import NEW_AUX_KINDS, ANIMATED_AUX_KINDS, log_bands
 from melange.kinds.chroma import NOTE_NAMES
 
 app = MelangeApplication(); app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
@@ -111,13 +111,36 @@ def opened(win, kind):
     return aw
 
 
+STYLE_VALUES = {
+    "radial_style": ("bars", "line", "dots"), "chroma_style": ("keys", "bars", "wheel"),
+    "loudness_style": ("mirrored", "filled", "line"), "rings_style": ("rings", "discs"),
+    "tuner_style": ("needle", "strip"), "polar_style": ("line", "filled", "stereo"),
+    "retro_face": ("cream", "black"), "retro_ballistics": ("vu", "fast"),
+    "pianoroll_range": ("48-96", "36-84", "36-96"), "terrain_sun": (True, False),
+    "terrain_filled": (True, False), "starfield_streaks": (True, False),
+}
+
+
+def settles(aw, active, seconds):
+    """Frames with no audio for `seconds`; whether it then stops."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pump(); render(aw); time.sleep(1 / 30)
+    return not active()
+
+
+def live(aw, fn, seconds):
+    for left, right in chunks(fn, seconds):
+        aw.push_audio(left, right); time.sleep(len(left) / RATE); render(aw)
+
+
 def tests(win):
     silence = lambda t: (0.0, 0.0)
 
     # --- every kind: silent vs music, every style and Color Style ---
     for kind in NEW_AUX_KINDS:
         aw = opened(win, kind)
-        animated = kind in ("speaker", "tunnel", "fountain")
+        animated = kind in ANIMATED_AUX_KINDS
         feed(aw, silence, 0.3, frames=False)
         quiet = render(aw)
         feed(aw, music, 1.5, realtime=animated)
@@ -125,16 +148,14 @@ def tests(win):
         changed = differs(quiet, loud)
         check(f"{kind}: the music changes the picture", changed > 200, f"{changed} px")
 
-        styles = [a for a in ("radial_style", "chroma_style", "loudness_style", "rings_style", "tuner_style") if a.startswith(kind[:4]) or a.startswith(kind)]
+        styles = [a for a in STYLE_VALUES if a.startswith(kind + "_")]
         failures = []
         for color_style in ("solid", "classic", "gradient"):
             aw.color_style = color_style
             for match in (0.0, 1.0):
                 aw.color_sync = match
                 for attr in styles:
-                    for value in {"radial_style": ("bars", "line", "dots"), "chroma_style": ("keys", "bars", "wheel"),
-                                  "loudness_style": ("mirrored", "filled", "line"), "rings_style": ("rings", "discs"),
-                                  "tuner_style": ("needle", "strip")}[attr]:
+                    for value in STYLE_VALUES[attr]:
                         setattr(aw, attr, value)
                         try:
                             for size in ((360, 260), (120, 80), (40, 30), (900, 600)):
@@ -290,6 +311,71 @@ def tests(win):
     aw.close(); pump(5)
     source = GLib.MainContext.default().find_source_by_id(timer)
     check("closing stops the animation timer", source is None or source.is_destroyed())
+
+    # --- Piano Roll: a melody and a chord ---
+    aw = opened(win, "pianoroll")
+    def strongest_note():
+        recent = [notes for t, notes in list(aw.pianoroll_columns)[-4:] if notes]
+        if not recent:
+            return None
+        return max(recent[-1], key=recent[-1].get)
+    melody = []
+    for midi in (60, 64, 67, 72):
+        f = 440 * 2 ** ((midi - 69) / 12)
+        feed(aw, sine(f, 0.4), 0.4, frames=False)
+        melody.append(strongest_note())
+    check("piano roll: a melody C4 E4 G4 C5 is written in order", melody == [60, 64, 67, 72], str(melody))
+    aw.pianoroll_reset()
+    feed(aw, mix(sine(261.63, 0.25), sine(329.63, 0.25), sine(392.0, 0.25)), 0.5, frames=False)
+    last = aw.pianoroll_columns[-1][1]
+    check("piano roll: a C major chord shows C4, E4 and G4", {60, 64, 67} <= set(last), str(sorted(last)))
+    render(aw)
+    aw.close(); pump(5)
+
+    # --- Retro Meters: the right needle moves ---
+    aw = opened(win, "retro")
+    live(aw, sine(70, 0.7), 0.8)
+    bass_needles = list(aw.retro_needles)
+    aw.retro_reset(); aw.spectrum_buffer.clear()
+    live(aw, sine(8000, 0.7), 0.8)
+    treble_needles = list(aw.retro_needles)
+    check("retro: bass swings the BASS needle only, treble the TREBLE one",
+          bass_needles[0] > 0.6 and bass_needles[2] < 0.1 and treble_needles[2] > 0.6 and treble_needles[0] < 0.1,
+          f"bass {['%.2f' % n for n in bass_needles]}, treble {['%.2f' % n for n in treble_needles]}")
+    check("retro: needles fall back to rest with no audio", settles(aw, aw.retro_active, 3.0))
+    aw.close(); pump(5)
+
+    # --- Starfield: louder is faster ---
+    aw = opened(win, "starfield")
+    live(aw, sine(800, 0.05), 1.0)
+    slow = aw.starfield_cruise
+    live(aw, mix(sine(60, 0.6), sine(800, 0.5)), 1.0)
+    fast = aw.starfield_cruise
+    check("starfield: louder music flies faster", fast > slow * 3, f"{slow:.2f} -> {fast:.2f}")
+    check("starfield: stops with no audio", settles(aw, aw.starfield_active, 2.0))
+    aw.close(); pump(5)
+
+    # --- Audio Terrain / Spectral Bloom: the band playing is the one that rises ---
+    aw = opened(win, "terrain")
+    live(aw, sine(60, 0.7), 1.0)
+    ridge = aw.terrain_ridges[-1][1]
+    check("terrain: a bass tone raises the bass ridge (middle), not the treble", max(ridge[:3]) > 0.5 and max(ridge[-5:]) < 0.1)
+    check("terrain: stops once the loud ridges have passed", settles(aw, aw.terrain_active, 5.0))
+    aw.close(); pump(5)
+    aw = opened(win, "bloom")
+    live(aw, sine(60, 0.7), 0.6)
+    check("bloom: a bass tone swells the bass blob, not the treble ones",
+          aw.bloom_levels[0] > 0.5 and max(aw.bloom_levels[-3:]) < 0.1, " ".join(f"{v:.2f}" for v in aw.bloom_levels))
+    check("bloom: stops with no audio", settles(aw, aw.bloom_active, 3.0))
+    aw.close(); pump(5)
+
+    # --- Polar Waveform: the ring swells with the loudness ---
+    aw = opened(win, "polar")
+    feed(aw, sine(220, 0.05), 0.5)
+    quiet = aw.polar_level
+    feed(aw, sine(220, 0.6), 0.5)
+    check("polar: the ring swells with the loudness", aw.polar_level > quiet * 4, f"{quiet:.2f} -> {aw.polar_level:.2f}")
+    aw.close(); pump(5)
 
     # Reset All empties each kind.
     aw = opened(win, "loudness")

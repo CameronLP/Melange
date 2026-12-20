@@ -190,6 +190,7 @@ def rainbow_run_level(key):
 SPECTRAL_AUX_KINDS = (
     "spectrum", "spectrogram", "waterfall",
     "radial", "chroma", "rings", "tunnel", "speaker", "fountain", "tuner",
+    "starfield", "terrain", "bloom", "pianoroll", "retro",
 )
 
 # Spectral kinds that read only the mono mix, never the per-channel
@@ -202,13 +203,16 @@ MONO_ONLY_AUX_KINDS = SPECTRAL_AUX_KINDS
 NEW_AUX_KINDS = (
     "radial", "chroma", "loudness", "speaker", "stereo", "rings",
     "trails", "tunnel", "dynamics", "tuner", "fountain",
+    "starfield", "terrain", "polar", "bloom", "pianoroll", "retro",
 )
 
 # Kinds that move between audio chunks (a spring, flying rings,
 # particles): drawn on their own timer at the Frame Rate rather than
 # per chunk, which on some outputs is only ~23 a second. See
 # kinds/animated.py.
-ANIMATED_AUX_KINDS = ("speaker", "tunnel", "fountain")
+ANIMATED_AUX_KINDS = (
+    "speaker", "tunnel", "fountain", "starfield", "terrain", "bloom", "retro",
+)
 
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into

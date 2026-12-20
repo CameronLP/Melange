@@ -148,6 +148,12 @@ from melange.kinds.tunnel import TunnelMixin
 from melange.kinds.dynamics import DynamicsMixin
 from melange.kinds.tuner import TunerMixin
 from melange.kinds.fountain import FountainMixin
+from melange.kinds.starfield import StarfieldMixin
+from melange.kinds.terrain import TerrainMixin
+from melange.kinds.polar import PolarMixin
+from melange.kinds.bloom import BloomMixin
+from melange.kinds.pianoroll import PianoRollMixin
+from melange.kinds.retro import RetroMixin
 
 
 class AuxVisualizerWindow(
@@ -173,6 +179,12 @@ class AuxVisualizerWindow(
     DynamicsMixin,
     TunerMixin,
     FountainMixin,
+    StarfieldMixin,
+    TerrainMixin,
+    PolarMixin,
+    BloomMixin,
+    PianoRollMixin,
+    RetroMixin,
     AnimationMixin,
     MiniVisualizerWindow,
 ):
@@ -193,8 +205,14 @@ class AuxVisualizerWindow(
         # default size of the other, mostly-fixed-layout aux windows.
         if kind == "waterfall":
             self.set_default_size(520, 360)
-        elif kind in ("tunnel", "fountain", "radial", "rings"):
+        elif kind in ("tunnel", "fountain", "radial", "rings", "starfield", "bloom", "polar"):
             self.set_default_size(400, 360)
+        elif kind == "terrain":
+            self.set_default_size(480, 300)
+        elif kind == "pianoroll":
+            self.set_default_size(480, 300)
+        elif kind == "retro":
+            self.set_default_size(480, 200)
         elif kind == "speaker":
             self.set_default_size(380, 300)
         elif kind in ("loudness", "dynamics"):
@@ -413,6 +431,12 @@ class AuxVisualizerWindow(
         self.init_dynamics_state()
         self.init_tuner_state()
         self.init_fountain_state()
+        self.init_starfield_state()
+        self.init_terrain_state()
+        self.init_polar_state()
+        self.init_bloom_state()
+        self.init_pianoroll_state()
+        self.init_retro_state()
 
         self.toolbar_view.add_top_bar(self.header)
 

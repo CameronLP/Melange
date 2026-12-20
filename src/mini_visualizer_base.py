@@ -174,6 +174,12 @@ AUX_WINDOW_TITLES = {
     "dynamics": "Dynamics Meter",
     "tuner": "Tuner",
     "fountain": "Particle Fountain",
+    "starfield": "Starfield",
+    "terrain": "Audio Terrain",
+    "polar": "Polar Waveform",
+    "bloom": "Spectral Bloom",
+    "pianoroll": "Piano Roll",
+    "retro": "Retro Meters",
     "peak": "Peak Meter",
 }
 

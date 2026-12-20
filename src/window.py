@@ -94,6 +94,12 @@ AUX_WINDOW_ACTIONS = {
     "dynamics": "show-dynamics-meter",
     "tuner": "show-tuner",
     "fountain": "show-particle-fountain",
+    "starfield": "show-starfield",
+    "terrain": "show-audio-terrain",
+    "polar": "show-polar-waveform",
+    "bloom": "show-spectral-bloom",
+    "pianoroll": "show-piano-roll",
+    "retro": "show-retro-meters",
 }
 
 Gst.init(None)
@@ -5151,6 +5157,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             ("Loudness History", "show-loudness-history"),
             ("Dynamics Meter", "show-dynamics-meter"),
             ("Tuner", "show-tuner"),
+            ("Retro Meters", "show-retro-meters"),
         )),
         ("Scopes", (
             ("X-Y Scope", "show-xy-scope"),
@@ -5158,6 +5165,7 @@ class MelangeWindow(Adw.ApplicationWindow):
             ("Vector Scope", "show-vectorscope"),
             ("Lissajous Trails", "show-lissajous-trails"),
             ("Stereo Field", "show-stereo-field"),
+            ("Polar Waveform", "show-polar-waveform"),
         )),
         ("Spectrum", (
             ("Spectrum", "show-spectrum"),
@@ -5166,11 +5174,15 @@ class MelangeWindow(Adw.ApplicationWindow):
             ("Radial Spectrum", "show-radial-spectrum"),
             ("Frequency Rings", "show-frequency-rings"),
             ("Chromagram", "show-chromagram"),
+            ("Piano Roll", "show-piano-roll"),
         )),
         ("Animated", (
             ("Speaker", "show-speaker"),
             ("Tunnel", "show-tunnel"),
             ("Particle Fountain", "show-particle-fountain"),
+            ("Starfield", "show-starfield"),
+            ("Audio Terrain", "show-audio-terrain"),
+            ("Spectral Bloom", "show-spectral-bloom"),
         )),
     )
 

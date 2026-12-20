@@ -911,6 +911,109 @@ def fountain_settings() -> list:
         window_group(),
     ]
 
+def starfield_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="starfield_count", title="Stars", min=50, max=1500, step=10),
+            Scale(attr="starfield_speed", title="Speed", min=0.25, max=3.0, step=0.05, format_fn=format_times),
+            Toggle(attr="starfield_streaks", title="Streaks", subtitle="The bass stretches the stars"),
+            Toggle(attr="starfield_twinkle", title="Twinkle", subtitle="The treble makes them sparkle"),
+            decay_scale(),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def terrain_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="num_bars", title="Detail", min=6, max=40, step=1),
+            Scale(attr="terrain_rows", title="Ridges", min=8, max=48, step=1),
+            Scale(attr="terrain_speed", title="Speed", min=0.25, max=3.0, step=0.05, format_fn=format_times),
+            Scale(attr="terrain_height", title="Height", min=0.25, max=2.0, step=0.05, format_fn=format_times),
+            Toggle(attr="terrain_filled", title="Solid Hills", subtitle="Nearer ridges hide the ones behind"),
+            Toggle(attr="terrain_sun", title="Sun", subtitle="Swells with the bass"),
+            decay_scale(),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def polar_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="polar_style", title="Style",
+                   options=[("line", "Line"), ("filled", "Filled"), ("stereo", "Left and Right")]),
+            Scale(attr="polar_span", title="Time Span", min=256, max=4096, step=64,
+                  format_fn=lambda v: f"{v / 44.1:.0f} ms"),
+            Scale(attr="polar_scale", title="Amplitude", min=0.25, max=3.0, step=0.05, format_fn=format_times),
+            Toggle(attr="polar_pulse", title="Pulse", subtitle="The ring swells with the loudness"),
+            Scale(attr="polar_line_width", title="Line Width", min=0.5, max=6.0, step=0.25, format_fn=format_px),
+            Toggle(attr="polar_glow", title="Glow"),
+            decay_scale(),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def bloom_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="num_bars", title="Blobs", min=3, max=24, step=1),
+            Scale(attr="bloom_size", title="Size", min=0.25, max=2.5, step=0.05, format_fn=format_times),
+            Scale(attr="bloom_softness", title="Softness", min=0.0, max=1.0, step=0.05, format_fn=format_percent),
+            Scale(attr="bloom_drift", title="Drift", subtitle="How fast the blobs wander",
+                  min=0.0, max=4.0, step=0.1, format_fn=format_times),
+            decay_scale(),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def pianoroll_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="pianoroll_range", title="Range",
+                   options=[("48-96", "C3 to C7"), ("36-84", "C2 to C6"), ("36-96", "C2 to C7")]),
+            Scale(attr="pianoroll_seconds", title="History", min=2, max=30, step=1,
+                  format_fn=lambda v: f"{v:.0f} s"),
+            Scale(attr="pianoroll_sensitivity", title="Sensitivity", subtitle="Higher shows quieter notes too",
+                  min=0.0, max=1.0, step=0.05, format_fn=format_percent),
+            Toggle(attr="show_labels", title="Show Note Names"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def retro_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="retro_face", title="Face", options=[("cream", "Cream"), ("black", "Black")]),
+            Choice(attr="retro_ballistics", title="Needles", options=[("vu", "VU (Smooth)"), ("fast", "Fast")]),
+            Toggle(attr="retro_peak_lamp", title="Peak Lamp"),
+            Scale(attr="retro_split_low", title="Bass Up To", min=80, max=500, step=10, format_fn=format_hz),
+            Scale(attr="retro_split_high", title="Treble From", min=1500, max=8000, step=100, format_fn=format_hz),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -935,6 +1038,12 @@ KIND_REGISTRY = {
     "dynamics": dynamics_settings,
     "tuner": tuner_settings,
     "fountain": fountain_settings,
+    "starfield": starfield_settings,
+    "terrain": terrain_settings,
+    "polar": polar_settings,
+    "bloom": bloom_settings,
+    "pianoroll": pianoroll_settings,
+    "retro": retro_settings,
 }
 
 # Attrs that persist per kind but have no descriptor row. This is the
