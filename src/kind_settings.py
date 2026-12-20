@@ -382,6 +382,12 @@ def dvd_settings() -> list:
 def boing_settings() -> list:
     return [
         Group("Ball", [
+            Choice(
+                attr="boing_style",
+                title="Style",
+                options=[("classic", "Classic"), ("smooth", "Smooth")],
+                subtitle="Classic: flat facets. Smooth: round, soft shading and a highlight",
+            ),
             Color(attr="boing_color_a", title="Color"),
             Color(attr="boing_color_b", title="Second Color"),
             Scale(
@@ -403,6 +409,12 @@ def boing_settings() -> list:
                 step=0.05,
                 format_fn=format_times,
             ),
+            Toggle(
+                attr="boing_gravity",
+                title="Realistic Bounce",
+                subtitle="A true gravity arc: faster off and onto the floor",
+            ),
+            Toggle(attr="boing_squash", title="Squash on Impact"),
             Scale(
                 attr="boing_spin",
                 title="Spin",

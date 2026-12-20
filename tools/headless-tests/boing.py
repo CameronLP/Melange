@@ -1,5 +1,6 @@
 # Boing Ball: animates on its own timer (moves, spins, bounces, turns at
-# the walls), music raises the bounce and speeds the spin, a frame rate
+# the walls), music raises the bounce and speeds the spin, the Style /
+# Realistic Bounce / Squash on Impact options do what they say, a frame rate
 # change keeps it animating, closing stops it.
 import gi, os, sys, math, traceback
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
@@ -39,6 +40,40 @@ def run(win):
         aw.left = aw.right = [0.0] * 1024; aw.boing_level = 0.0
         a0 = aw.boing_angle; aw.boing_tick(); quiet_spin = abs(aw.boing_angle - a0)
         check("music spins it faster", loud_spin > quiet_spin * 1.5, f"{quiet_spin:.3f} -> {loud_spin:.3f} rad/tick")
+        # Options default off: the original look and motion.
+        check("options default to Classic, sine bounce, no squash", (aw.boing_style, aw.boing_gravity, aw.boing_squash) == ("classic", False, False))
+        # Realistic Bounce: same top and floor, but a parabola: it
+        # leaves and meets the floor faster (higher early in the arc).
+        aw.boing_level = 0.0
+        aw.boing_phase = 0.0; floor_cy = aw.boing_layout(w, h)[1]
+        aw.boing_phase = 0.5; top_sine = aw.boing_layout(w, h)[1]
+        aw.boing_phase = 0.15; early_sine = aw.boing_layout(w, h)[1]
+        aw.boing_gravity = True
+        aw.boing_phase = 0.5; top_grav = aw.boing_layout(w, h)[1]
+        aw.boing_phase = 0.15; early_grav = aw.boing_layout(w, h)[1]
+        check("Realistic Bounce: same peak, a gravity arc", abs(top_grav - top_sine) < 0.5 and early_grav < early_sine - 2,
+              f"peak {top_sine:.0f}/{top_grav:.0f}, at 15% of the bounce y {early_sine:.0f} sine vs {early_grav:.0f} gravity (floor {floor_cy:.0f})")
+        aw.boing_gravity = False
+        # Squash: flat at the floor with the bottom on it, round in the air.
+        aw.boing_squash = True
+        aw.boing_phase = 0.0; cx, cy, r, floor_y, sx, sy = aw.boing_layout(w, h)
+        bottom_round = floor_cy + r
+        check("Squash on Impact: flatter and wider at the floor, bottom on the floor",
+              sy < 0.9 and sx > 1.1 and abs((cy + r * sy) - bottom_round) < 0.5, f"x{sx:.2f} y{sy:.2f}")
+        aw.boing_phase = 0.5; sx, sy = aw.boing_layout(w, h)[4:]
+        check("Squash on Impact: round in mid-air", sx == sy == 1.0)
+        aw.boing_squash = False
+        # Smooth: draws, and differs from Classic.
+        import cairo
+        def render(style):
+            aw.boing_style = style; aw.boing_phase = 0.4
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
+            aw.draw_boing(cairo.Context(surf), 300, 240); surf.flush()
+            return bytes(surf.get_data())
+        classic, smooth = render("classic"), render("smooth")
+        diff = sum(1 for i in range(0, len(classic), 4) if classic[i:i + 3] != smooth[i:i + 3])
+        check("Smooth style draws differently from Classic", diff > 2000, f"{diff} pixels differ")
+        aw.boing_style = "classic"
         aw.frame_rate_cap = 15; aw.frame_rate_changed()
         x0 = aw.boing_x
         GLib.timeout_add(600, after_rate, x0); return False
