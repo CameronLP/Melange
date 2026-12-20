@@ -363,6 +363,17 @@
         flux, mean + k sd, once per chunk; measured on four real
         excerpts, see its docstring. DVD Bounce still uses the old
         one.
+      - 2026-12-20: still "doesn't react to the beats … occasional lid
+        jump, continuous steam; the rocking isn't related to the music".
+        Measured on the live music (headless instance tapping the same
+        Bluetooth sink): detection was fine at the default (113/min on a
+        ~155 BPM song) but the window's Beat Sensitivity was 2.5, and
+        higher meant *stricter* - 65/min, every other beat at random.
+        Flipped (BassOnsetDetector.threshold_sd): higher catches more,
+        2.5 -> 146/min. The rocking was a fixed 1.8 Hz sway; now each
+        beat tips it to the other side through a spring. Steady steam
+        lighter (22 -> 8 puffs/s) so chuffs carry the beat. With the
+        user's settings: hop, rock flip and chuff 134/min together.
 - [x] persist.py fails one check on main: Waterfall's hidden
       `view_hint_shown` doesn't round-trip ("all settings round-trip").
       Found 2026-12-20 while adding Boing Ball; not investigated.

@@ -101,7 +101,7 @@ def run(win):
         while aw.teapot_lid > 0 and ticks < 200:
             aw.teapot_tick(); ticks += 1
         airtime = ticks * aw.tick_interval_ms() / 1000
-        check("the lid drops back fast", airtime <= 0.25, f"in the air {airtime:.2f} s")
+        check("the lid drops back in time for the next beat", airtime <= 0.3, f"in the air {airtime:.2f} s")
         aw.teapot_beat_pending = True; aw.teapot_tick()
         for _ in range(4): aw.teapot_tick()
         falling = aw.teapot_lid
@@ -109,6 +109,22 @@ def run(win):
         check("a beat while the lid is falling puts it straight back up",
               falling < T.TEAPOT_LID_HEIGHT and abs(aw.teapot_lid - T.TEAPOT_LID_HEIGHT) < 1e-9, f"{falling:.2f} -> {aw.teapot_lid:.2f}")
         for _ in range(60): aw.teapot_tick()
+        # Rocking follows the beat: each beat tips it the other way,
+        # landing there within ~0.15 s; with no beats it settles upright.
+        aw.teapot_rock_angle = aw.teapot_rock_velocity = aw.teapot_rock_target = 0.0
+        sides = []
+        for _ in range(4):
+            aw.teapot_beat_pending = True; aw.teapot_tick()
+            for _ in range(int(0.15 / (aw.tick_interval_ms() / 1000))): aw.teapot_tick()
+            sides.append(aw.teapot_rock_angle)
+        check("each beat tips it to the other side, there within 0.15 s",
+              all(abs(a) > 0.6 * T.TEAPOT_WOBBLE_DEGREES for a in sides) and all(a * b < 0 for a, b in zip(sides, sides[1:])),
+              "after each beat: " + ", ".join(f"{a:+.1f}" for a in sides) + " deg")
+        for _ in range(int(4.0 / (aw.tick_interval_ms() / 1000))): aw.teapot_tick()
+        check("without beats it settles upright", aw.teapot_rock_angle == 0.0, f"{aw.teapot_rock_angle:.2f} deg")
+        check("Beat Sensitivity: higher catches more beats",
+              BassOnsetDetector.threshold_sd(2.5) < BassOnsetDetector.threshold_sd(1.4) == 1.5 < BassOnsetDetector.threshold_sd(1.05),
+              f"sd needed at 1.05/1.4/2.5: {BassOnsetDetector.threshold_sd(1.05):.2f}/{BassOnsetDetector.threshold_sd(1.4):.2f}/{BassOnsetDetector.threshold_sd(2.5):.2f}")
         # Steam: a beat's chuff - bigger and faster than the steady
         # puffs, and never cut short by them.
         aw.teapot_steam = True; aw.teapot_puffs.clear()
@@ -127,15 +143,16 @@ def run(win):
         # Reactions: a loud stretch with beats, then each one off.
         def loud_stretch():
             aw.teapot_beats = BassOnsetDetector()
-            aw.teapot_heat = aw.teapot_wobble_amount = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
-            pulse = 0.0
+            aw.teapot_heat = aw.teapot_rock_angle = aw.teapot_rock_target = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
+            pulse = 0.0; rock = 0.0
             for chunk in LOUD_KICKS[:180]:
-                aw.push_audio(chunk, chunk); aw.teapot_tick(); pulse = max(pulse, aw.teapot_pulse_level)
-            return dict(heat=aw.teapot_heat, puffs=len(aw.teapot_puffs), wobble=aw.teapot_wobble_amount, pulse=pulse)
+                aw.push_audio(chunk, chunk); aw.teapot_tick()
+                pulse = max(pulse, aw.teapot_pulse_level); rock = max(rock, abs(aw.teapot_rock_angle))
+            return dict(heat=aw.teapot_heat, puffs=len(aw.teapot_puffs), wobble=rock, pulse=pulse)
         on = loud_stretch()
         check("loud music: steam puffs from the spout", on["puffs"] > 5, f"{on['puffs']} puffs")
         check("loud music: it heats up (glow)", on["heat"] > 0.5, f"heat {on['heat']:.2f}")
-        check("loud music: it wobbles", on["wobble"] > 0.3, f"wobble {on['wobble']:.2f}")
+        check("loud music with beats: it rocks", on["wobble"] > 5, f"up to {on['wobble']:.1f} degrees")
         check("a beat makes it pulse", on["pulse"] > 0.5, f"pulse {on['pulse']:.2f}")
         aw.teapot_style = "flat"
         def body_rgb():
@@ -152,7 +169,7 @@ def run(win):
         # Standing still: no spin, no music -> no redraws, once it has
         # cooled down and the steam has gone.
         aw.teapot_spin_speed = 0; aw.left = aw.right = quiet; aw.teapot_level = 0.0
-        aw.teapot_heat = aw.teapot_wobble_amount = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
+        aw.teapot_heat = aw.teapot_rock_angle = aw.teapot_rock_target = aw.teapot_rock_velocity = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
         GLib.timeout_add(200, idle_start); return False
     def idle_start():
         frames = aw.frames_drawn

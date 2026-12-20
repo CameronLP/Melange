@@ -475,9 +475,22 @@ class BassOnsetDetector:
         self.last_beat = -math.inf
         self.clock = 0.0
 
+    @staticmethod
+    def threshold_sd(sensitivity):
+        """Beat Sensitivity (1.05-2.5, higher catches more beats) -> how
+        many standard deviations above average a rise must be: 1.05 ->
+        2.5, 1.4 (default) -> 1.5, 2.5 -> 0.75. It used to go the other
+        way (higher = stricter), so turning it up to get more reaction
+        got fewer beats: on live music at 2.5, 65 a minute against 146
+        now (2026-12-20)."""
+
+        if sensitivity <= 1.4:
+            return 1.5 + (1.4 - sensitivity) / 0.35
+        return 1.5 - (sensitivity - 1.4) / 1.1 * 0.75
+
     def push(self, left, right, sensitivity=1.4):
         """Feed one chunk; whether a beat starts in it. `sensitivity`
-        is the Beat Sensitivity setting (1.05-2.5): 1.4 -> 1.5 sd."""
+        is the Beat Sensitivity setting: see threshold_sd."""
 
         count = min(len(left), len(right))
         if not count:
@@ -501,7 +514,7 @@ class BassOnsetDetector:
         history.append(flux)
 
         rising, self.last_flux = flux >= self.last_flux, flux
-        k = 1.0 + 1.25 * (sensitivity - 1.0)
+        k = self.threshold_sd(sensitivity)
         if (
             rising
             and flux > self.FLOOR
