@@ -17,20 +17,6 @@ from melange.mini_viz_settings import (
 # Re-exported constants --- keep in sync with aux_window.py                
 # ---------------------------------------------------------------------------
 
-# DVD
-DVD_TEXT_ICON = "__dvd_text__"
-TUX_ICON = "tux-symbolic"
-DVD_ICON_CHOICES = [
-    (DVD_TEXT_ICON, "DVD Logo"),
-    (TUX_ICON, "Tux"),
-    ("com.cameronlp.Melange", "Melange Logo"),
-    ("starred-symbolic", "Star"),
-    ("emote-love-symbolic", "Heart"),
-    ("weather-clear-symbolic", "Sun"),
-    ("face-smile-symbolic", "Smiley"),
-    ("network-wireless-symbolic", "Wireless"),
-]
-
 # Common choice lists
 FRAME_RATE_CHOICES = [
     (0, "Unlimited"), (60, "60 fps"), (30, "30 fps"),
@@ -326,204 +312,6 @@ def window_group() -> Group:
 # ---------------------------------------------------------------------------
 # Per-kind descriptors
 # ---------------------------------------------------------------------------
-
-def dvd_settings() -> list:
-    return [
-        Group("Appearance", [
-            Choice(
-                attr="icon_name",
-                title="Icon",
-                options=DVD_ICON_CHOICES,
-            ),
-            Scale(
-                attr="dvd_base_size",
-                title="Size",
-                min=24,
-                max=160,
-                step=2,
-                format_fn=lambda v: f"{v:.0f}px",
-            ),
-        ]),
-        Group("Motion", [
-            Scale(
-                attr="dvd_speed_scale",
-                title="Speed",
-                min=0.25,
-                max=3.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Scale(
-                attr="dvd_reactivity",
-                title="Audio Reactivity",
-                min=0.0,
-                max=2.5,
-                step=0.05,
-                format_fn=format_times,
-            ),
-        ]),
-        Group("Audio Effects", [
-            Toggle(attr="dvd_beats_enabled", title="React to Beats"),
-            Scale(
-                attr="dvd_beat_sensitivity",
-                title="Beat Sensitivity",
-                min=1.05,
-                max=2.5,
-                step=0.05,
-                visible_when=lambda w: w.dvd_beats_enabled,
-                depends_on="dvd_beats_enabled",
-            ),
-        ]),
-        background_group(),
-        window_group(),
-    ]
-
-
-def boing_settings() -> list:
-    return [
-        Group("Ball", [
-            Choice(
-                attr="boing_style",
-                title="Style",
-                options=[("classic", "Classic"), ("smooth", "Smooth")],
-                subtitle="Classic: flat facets. Smooth: round, soft shading and a highlight",
-            ),
-            Color(attr="boing_color_a", title="Color"),
-            Color(attr="boing_color_b", title="Second Color"),
-            Scale(
-                attr="boing_size",
-                title="Size",
-                min=0.15,
-                max=0.8,
-                step=0.01,
-                format_fn=lambda v: f"{v * 100:.0f}%",
-            ),
-            Toggle(attr="boing_shadow", title="Shadow"),
-        ]),
-        Group("Motion", [
-            Scale(
-                attr="boing_speed",
-                title="Speed",
-                min=0.25,
-                max=3.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Toggle(
-                attr="boing_gravity",
-                title="Realistic Bounce",
-                subtitle="A true gravity arc: faster off and onto the floor",
-            ),
-            Toggle(attr="boing_squash", title="Squash on Impact"),
-            Scale(
-                attr="boing_spin",
-                title="Spin",
-                min=0.0,
-                max=3.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-            Scale(
-                attr="boing_reactivity",
-                title="Audio Reactivity",
-                min=0.0,
-                max=2.5,
-                step=0.05,
-                format_fn=format_times,
-            ),
-        ]),
-        Group("Grid", [
-            Toggle(attr="boing_show_grid", title="Show Grid"),
-            Color(
-                attr="boing_grid_color",
-                title="Grid Color",
-                visible_when=lambda w: w.boing_show_grid,
-                depends_on="boing_show_grid",
-            ),
-        ]),
-        background_group(),
-        window_group(),
-    ]
-
-
-def teapot_settings() -> list:
-    return [
-        Group("Teapot", [
-            Choice(
-                attr="teapot_style",
-                title="Style",
-                options=[("smooth", "Smooth"), ("flat", "Flat"), ("wireframe", "Wireframe")],
-            ),
-            Color(attr="teapot_color", title="Color"),
-            Scale(
-                attr="color_sync",
-                title="Match Main Visualizer",
-                subtitle="Blend the color toward the main visualizer's",
-                min=0.0,
-                max=1.0,
-                step=0.05,
-                format_fn=lambda v: f"{v:.0%}",
-            ),
-            Toggle(
-                attr="teapot_glossy",
-                title="Glossy",
-                visible_when=lambda w: w.teapot_style != "wireframe",
-                depends_on="teapot_style",
-            ),
-            Scale(
-                attr="teapot_detail",
-                title="Detail",
-                subtitle="Pieces per patch side. Lower is lighter on the CPU",
-                min=3,
-                max=10,
-                step=1,
-            ),
-            Scale(
-                attr="teapot_zoom",
-                title="Zoom",
-                min=0.4,
-                max=3.0,
-                step=0.05,
-                format_fn=format_times,
-            ),
-        ]),
-        Group("Motion", [
-            Scale(
-                attr="teapot_spin_speed",
-                title="Spin",
-                min=0,
-                max=120,
-                step=1,
-                format_fn=format_dps,
-            ),
-            Scale(
-                attr="teapot_reactivity",
-                title="Audio Reactivity",
-                min=0.0,
-                max=2.5,
-                step=0.05,
-                format_fn=format_times,
-            ),
-        ]),
-        Group("Reactions", [
-            Toggle(attr="teapot_steam", title="Steam", subtitle="Puffs from the spout, more when loud and on the beat"),
-            Toggle(attr="teapot_glow", title="Glow When Loud", subtitle="Heats up as the music stays loud, cools when quiet"),
-            Toggle(attr="teapot_wobble", title="Wobble", subtitle="Rocks on its base, harder when louder"),
-            Toggle(attr="teapot_pulse", title="Pulse on the Beat"),
-            Toggle(attr="teapot_lid_hop", title="Lid Hops on the Beat"),
-            Scale(
-                attr="teapot_beat_sensitivity",
-                title="Beat Sensitivity",
-                subtitle="Higher catches more beats, including quieter ones",
-                min=1.05,
-                max=2.5,
-                step=0.05,
-            ),
-        ]),
-        background_group(),
-        window_group(),
-    ]
-
 
 def oscilloscope_settings() -> list:
     return [
@@ -914,9 +702,6 @@ def waterfall_settings() -> list:
 # ---------------------------------------------------------------------------
 
 KIND_REGISTRY = {
-    "dvd": dvd_settings,
-    "boing": boing_settings,
-    "teapot": teapot_settings,
     "oscilloscope": oscilloscope_settings,
     "xy": xy_scope_settings,
     "vectorscope": vectorscope_settings,
@@ -933,7 +718,6 @@ KIND_REGISTRY = {
 HIDDEN_ATTRS = [
     # 3D camera state, changed by drag/scroll/reset-view, not a settings row.
     "waterfall_azimuth", "waterfall_elevation", "waterfall_pan_x", "waterfall_pan_y",
-    "teapot_azimuth", "teapot_elevation", "teapot_pan_x", "teapot_pan_y",
     # Window-level state without a descriptor row.
     "compact_mode",
     "view_hint_shown",

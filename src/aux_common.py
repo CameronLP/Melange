@@ -29,7 +29,6 @@ import operator
 import cmath
 import ctypes
 from array import array
-import random
 import time
 from collections import deque
 
@@ -88,75 +87,6 @@ from melange.mini_visualizer_base import (
 
 SCOPE_BUFFER_SAMPLES = 4096
 SCOPE_DEFAULT_TIME_BASE = 1024
-
-# Sentinel icon_name (not a real GTK icon-theme name) meaning "draw
-# the DVD logo" (see draw_dvd_text_logo) instead of looking anything
-# up in the icon theme.
-DVD_TEXT_ICON = "__dvd_text__"
-
-# The actual DVD logo - Wikimedia Commons' File:DVD_logo.svg, tagged
-# there as public domain (PD-textlogo: simple geometric shapes/text,
-# below the threshold of originality for copyright), bundled into
-# melange.gresource via melange.gresource.xml. Commons separately
-# notes the logo may still be trademark-protected in some
-# jurisdictions regardless of its copyright status - noted here, not
-# a reason to avoid a nostalgic screensaver parody use like this one.
-# Its own viewBox is 1058.4 x 465.84 - draw_dvd_text_logo renders it
-# at this aspect ratio rather than stretching it into the square
-# bounding box dvd_tick's wall-collision math uses.
-DVD_LOGO_RESOURCE = "/com/cameronlp/Melange/dvd-logo.svg"
-DVD_LOGO_ASPECT = 1058.4 / 465.84
-
-# Same idea as DVD_TEXT_ICON - the real Tux, Larry Ewing's original
-# artwork (freely licensed: usage is permitted provided Larry Ewing
-# and The GIMP are credited - see README's Credits section), fetched
-# from the URL the user gave and bundled the same way as the DVD logo
-# (src/tux.svg, melange.gresource.xml). Its own viewBox is 216 x 256
-# (taller than wide, unlike the DVD logo's wide wordmark) and it's
-# genuinely full-color (confirmed via its own fill attributes: black,
-# off-white, several yellow/orange shades for the beak and feet) - so
-# draw_tux_icon shows it as-is rather than recoloring it, the same
-# choice already made for the full-color app-logo option. Falls back
-# to an original, simple Cairo-drawn penguin doodle (not a
-# reproduction of Ewing's specific linework) if the bundled resource
-# ever fails to load.
-TUX_ICON = "__tux__"
-TUX_RESOURCE = "/com/cameronlp/Melange/tux.svg"
-TUX_ASPECT = 216 / 256
-
-# icon name -> menu label, offered in the DVD Bounce window's settings
-# popover. The wordmark is first/default - it's the whole reason this
-# window is called "DVD Bounce"; the rest (Tux, the app's own icon,
-# then a few GTK stock icons guaranteed present in any icon theme) are
-# just alternatives.
-DVD_ICON_CHOICES = [
-    (DVD_TEXT_ICON, "DVD Logo"),
-    (TUX_ICON, "Tux"),
-    ("com.cameronlp.Melange", "Melange Logo"),
-    ("starred-symbolic", "Star"),
-    ("emote-love-symbolic", "Heart"),
-    ("weather-clear-symbolic", "Sun"),
-    ("face-smile-symbolic", "Smiley"),
-    ("network-wireless-symbolic", "Wireless"),
-]
-
-DVD_BASE_SIZE = 72
-
-# Cycled through on every wall bounce - the actual iconic part of a
-# "DVD screensaver", not just a bouncing shape. Size/speed react
-# continuously to audio level instead (see dvd_tick) since a
-# continuous color shift would fight with the discrete per-bounce one.
-DVD_BOUNCE_COLOR_HEXES = [
-    "#e6394b", "#33cc55", "#3399ff", "#ffcc33",
-    "#cc66ff", "#ff9933", "#33cccc", "#ff66aa",
-]
-
-# ~60fps - the DVD icon needs to keep moving even between audio
-# chunks (silence, or a slow chunk rate), unlike every other aux
-# window kind here, which only ever redraws in response to push_audio
-# arriving. A dedicated per-window GLib timer decouples its animation
-# from the audio delivery rate entirely.
-DVD_TICK_INTERVAL_MS = 16
 
 # vu_style key -> settings-popover dropdown label. "bars" first/
 # default - the original look.
@@ -273,15 +203,7 @@ _HANN_WINDOW = [
 ]
 
 
-def random_bounce_color():
-
-    color = Gdk.RGBA()
-    color.parse(random.choice(DVD_BOUNCE_COLOR_HEXES))
-
-    return color
-
-
-# RMS of one channel's chunk (VU meter, DVD Bounce). math.sumprod
+# RMS of one channel's chunk (VU meter). math.sumprod
 # loops in C, ~5x faster than summing squares in a generator.
 def rms(samples):
 
@@ -438,92 +360,6 @@ def spectrum_magnitudes(buffer):
     pairs = freq_data[:FFT_SIZE]
 
     return list(map(math.hypot, pairs[0::2], pairs[1::2]))
-
-
-class BassOnsetDetector:
-    """Beats as onsets in the bass: the rise in log-compressed FFT
-    magnitude over 30-120 Hz from one audio chunk to the next (spectral
-    flux), counted when it's `k` standard deviations above its average
-    over the last ~1.5 s, at most every COOLDOWN seconds. Fed once per
-    chunk (push_audio), not per frame.
-
-    Measured on real music (2026-12-20, one-minute excerpts, scored by
-    how tightly the hits line up with each track's tempo, 0..1): it
-    follows a steady loud kick, where "louder than the last second's
-    average" (DVD Bounce's energy threshold) sees almost nothing - 2
-    beats a minute on a hardcore track (0.00) vs 142 (0.78) - and is
-    tighter on indie rock (0.67 -> 0.83) and other hardcore (0.79 ->
-    0.89). Soft, bass-guitar-heavy pop stays loose (0.42 -> 0.46)."""
-
-    LOW_HZ, HIGH_HZ = 30, 120
-    COOLDOWN = 0.25
-    HISTORY = 64  # chunks, ~1.5 s
-    # Flux below this is never a beat: a steady tone's window leakage
-    # wobbles up to ~0.7 between chunks (8 false beats in 3 s at 0.5),
-    # a kick rises by several. 1.5 left the real-music results as they
-    # were.
-    FLOOR = 1.5
-
-    def __init__(self):
-
-        self.buffer = deque([0.0] * FFT_SIZE, maxlen=FFT_SIZE)
-        self.low = max(1, int(self.LOW_HZ * FFT_SIZE / SAMPLE_RATE))
-        self.high = int(self.HIGH_HZ * FFT_SIZE / SAMPLE_RATE) + 1
-        self.previous = None
-        self.history = deque(maxlen=self.HISTORY)
-        self.last_flux = 0.0
-        self.last_beat = -math.inf
-        self.clock = 0.0
-
-    @staticmethod
-    def threshold_sd(sensitivity):
-        """Beat Sensitivity (1.05-2.5, higher catches more beats) -> how
-        many standard deviations above average a rise must be: 1.05 ->
-        2.5, 1.4 (default) -> 1.5, 2.5 -> 0.75. It used to go the other
-        way (higher = stricter), so turning it up to get more reaction
-        got fewer beats: on live music at 2.5, 65 a minute against 146
-        now (2026-12-20)."""
-
-        if sensitivity <= 1.4:
-            return 1.5 + (1.4 - sensitivity) / 0.35
-        return 1.5 - (sensitivity - 1.4) / 1.1 * 0.75
-
-    def push(self, left, right, sensitivity=1.4):
-        """Feed one chunk; whether a beat starts in it. `sensitivity`
-        is the Beat Sensitivity setting: see threshold_sd."""
-
-        count = min(len(left), len(right))
-        if not count:
-            return False
-        self.buffer.extend([(l + r) * 0.5 for l, r in zip(left, right)])
-        self.clock += count / SAMPLE_RATE
-
-        bins = spectrum_magnitudes(list(self.buffer))[self.low:self.high]
-        levels = [math.log1p(m * 10.0) for m in bins]
-        previous, self.previous = self.previous, levels
-        if previous is None:
-            return False
-        flux = sum(max(0.0, a - b) for a, b in zip(levels, previous))
-
-        history = self.history
-        if len(history) > 2:
-            mean = sum(history) / len(history)
-            spread = math.sqrt(sum((f - mean) ** 2 for f in history) / len(history))
-        else:
-            mean = spread = math.inf
-        history.append(flux)
-
-        rising, self.last_flux = flux >= self.last_flux, flux
-        k = self.threshold_sd(sensitivity)
-        if (
-            rising
-            and flux > self.FLOOR
-            and flux > mean + k * spread
-            and self.clock - self.last_beat >= self.COOLDOWN
-        ):
-            self.last_beat = self.clock
-            return True
-        return False
 
 
 class SharedSpectrum:

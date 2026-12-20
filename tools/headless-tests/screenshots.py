@@ -35,11 +35,10 @@ W.NowPlayingWatcher = FakeWatcher
 
 RATE, CHUNK = 44100, 1024
 MINI_GRID = (
-    ("spectrum", "vu", "vectorscope"),
-    ("oscilloscope", "spectrogram", "xy"),
-    ("peak", "waterfall", "dvd"),
+    ("spectrum", "vu", "vectorscope", "spectrogram"),
+    ("oscilloscope", "peak", "xy", "waterfall"),
 )
-MINI_WIDTHS, MINI_HEIGHT, GAP = (440, 440, 280), 280, 12
+MINI_WIDTHS, MINI_HEIGHT, GAP = (440, 360, 280, 440), 280, 12
 
 def make_loop():
     """Two seconds of 120 bpm kick, bass, a wide chord and hats (S16 stereo)."""
@@ -145,8 +144,8 @@ def scheme(win, value):
     Adw.StyleManager.get_default().set_color_scheme(value); pump(win, 1)
 
 def minis(win):
-    total_w = sum(MINI_WIDTHS) + GAP * 4
-    total_h = MINI_HEIGHT * 3 + GAP * 4
+    total_w = sum(MINI_WIDTHS) + GAP * (len(MINI_WIDTHS) + 1)
+    total_h = MINI_HEIGHT * len(MINI_GRID) + GAP * (len(MINI_GRID) + 1)
     opened = {}
     for row in MINI_GRID:
         for kind, width in zip(row, MINI_WIDTHS):
