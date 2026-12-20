@@ -233,3 +233,13 @@ window.transparency-active,
     font-family: monospace;
     font-size: smaller;
 }
+
+/* Show in One Window (mini_grid.py): each mini visualizer's cell. */
+.mini-grid-cell {
+  border-radius: 8px;
+}
+
+.mini-grid-name {
+  padding: 2px 8px;
+  border-radius: 6px;
+}

@@ -823,14 +823,18 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         else:
             self._settings_dialog_floating = False
             dialog.set_presentation_mode(Adw.DialogPresentationMode.BOTTOM_SHEET)
-            dialog.present(self)
+            dialog.present(self.dialog_parent() if hasattr(self, "dialog_parent") else self)
 
     def settings_dialog_should_float(self):
         """True while the window is too small to hold the dialog as a
-        bottom sheet. Reads the default size when it tracks the window
+        bottom sheet (never while hosted: the host is big enough).
+        Reads the default size when it tracks the window
         (not maximized/fullscreen): notify::default-width fires before
         the window is reallocated, so get_width() would still be the
         old size there."""
+
+        if getattr(self, "host_cell", None) is not None:
+            return False
 
         if self.is_maximized() or self.is_fullscreen():
             width, height = self.get_width(), self.get_height()
@@ -913,6 +917,11 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         return False
 
     def on_drag_begin(self, gesture, start_x, start_y):
+
+        # Hosted in another window (mini_hosting.py): this window isn't
+        # shown, so there's nothing to move.
+        if getattr(self, "host_cell", None) is not None:
+            return
 
         # Dragging a maximized surface is meaningless (nowhere to move
         # it while filling the monitor) - same guard MirrorWindow uses

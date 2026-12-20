@@ -56,6 +56,8 @@ melange_sources = [
   '__init__.py',
   'main.py',
   'mini_visualizer_base.py',
+  'mini_hosting.py',
+  'mini_grid.py',
   'aux_window.py',
   'aux_common.py',
   'cursor_hider.py',

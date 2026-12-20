@@ -4530,3 +4530,9 @@
   settings as the rest (Colors with Match, Background, Window).
 - [x] 2026-12-20: six more: Starfield, Audio Terrain, Polar Waveform,
   Spectral Bloom, Piano Roll, Retro Meters (25 kinds now).
+- [x] 2026-12-20: Show in One Window (mini_grid.py), Main Window Shows (a
+  mini visualizer instead of projectM) and Layouts, via canvas lending
+  (mini_hosting.py). Window positions aren't saved in layouts: Wayland
+  doesn't let apps place windows.
+- [ ] autohide.py's two mirror checks fail on the first run after a fresh
+  config, then pass (seen on main too, 2026-12-20) - a timing flake.
