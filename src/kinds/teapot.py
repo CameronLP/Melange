@@ -21,7 +21,6 @@
 Drag to look at it from any side. Music spins it faster, and the lid
 hops on the beat."""
 
-from collections import deque
 from functools import lru_cache
 import math
 import random
@@ -29,7 +28,7 @@ import random
 import cairo
 from gi.repository import Gdk, GLib
 
-from melange.aux_common import VU_GAIN, rms
+from melange.aux_common import VU_GAIN, BassOnsetDetector, rms
 from melange.kinds.teapot_data import TEAPOT_PATCHES, TEAPOT_POINTS
 from melange.mini_visualizer_base import MAIN_PALETTE_VERSION, VIEW_DEFAULTS
 
@@ -256,8 +255,8 @@ class TeapotMixin:
         self.teapot_level = 0.0
         self.teapot_lid = 0.0
         self.teapot_lid_velocity = 0.0
-        self.teapot_beat_cooldown = 0.0
-        self.teapot_energy_history = deque(maxlen=60)
+        self.teapot_beats = BassOnsetDetector()
+        self.teapot_beat_pending = False
         self.teapot_timer = None
         self.teapot_drawn_palette = None
         # Reaction state: heat (0..1, slow), wobble size and phase, the
@@ -298,7 +297,7 @@ class TeapotMixin:
             moved = True
 
         reactivity = self.teapot_reactivity
-        beat = self.teapot_detect_beat(raw, dt)
+        beat, self.teapot_beat_pending = self.teapot_beat_pending and reactivity > 0, False
 
         # Lid: a beat throws it up; gravity brings it back down.
         if beat and self.teapot_lid_hop and self.teapot_lid <= 0.0:
@@ -352,23 +351,11 @@ class TeapotMixin:
             self.drawing_area.queue_draw()
         return True
 
-    def teapot_detect_beat(self, raw, dt):
-        """A beat: a jump above the recent average loudness (DVD
-        Bounce's energy threshold), at most every 0.12 s."""
+    def teapot_hear(self, left, right):
+        """Each audio chunk (push_audio): a beat for the next tick?"""
 
-        history = self.teapot_energy_history
-        average = sum(history) / len(history) if history else 0.0
-        history.append(raw)
-        self.teapot_beat_cooldown = max(0.0, self.teapot_beat_cooldown - dt)
-        if (
-            self.teapot_beat_cooldown <= 0.0
-            and raw > 0.08
-            and raw > average * self.teapot_beat_sensitivity
-            and self.teapot_reactivity > 0
-        ):
-            self.teapot_beat_cooldown = 0.12
-            return True
-        return False
+        if self.teapot_beats.push(left, right, self.teapot_beat_sensitivity):
+            self.teapot_beat_pending = True
 
     def teapot_step_steam(self, dt, beat):
         """Move the puffs, and let out new ones: steadily with heat, a
