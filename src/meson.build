@@ -85,6 +85,18 @@ kinds_sources = [
   'kinds/spectrum.py',
   'kinds/spectrogram.py',
   'kinds/waterfall.py',
+  'kinds/animated.py',
+  'kinds/radial.py',
+  'kinds/chroma.py',
+  'kinds/loudness.py',
+  'kinds/speaker.py',
+  'kinds/stereo.py',
+  'kinds/rings.py',
+  'kinds/trails.py',
+  'kinds/tunnel.py',
+  'kinds/dynamics.py',
+  'kinds/tuner.py',
+  'kinds/fountain.py',
   'kinds/view3d.py',
 ]
 

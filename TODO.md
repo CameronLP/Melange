@@ -4522,3 +4522,9 @@
   Ball, Utah Teapot) at the user's request - "they just don't react to
   the music very well". Their beat reactions (BassOnsetDetector) went
   with them; git history has all three if a beat-driven kind comes back.
+- [x] 2026-12-20: eleven new mini visualizers to replace the Fun group, all
+  drawing the sound directly (no beat detection, which is what made the
+  Fun ones feel unrelated to the music): Radial Spectrum, Chromagram,
+  Loudness History, Speaker, Stereo Field, Frequency Rings, Lissajous
+  Trails, Tunnel, Dynamics Meter, Tuner, Particle Fountain. Same core
+  settings as the rest (Colors with Match, Background, Window).

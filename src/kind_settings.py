@@ -697,6 +697,220 @@ def waterfall_settings() -> list:
     ]
 
 
+
+# ---------------------------------------------------------------------------
+# Kinds added after the Fun group went (kinds/animated.py). Each has the
+# core groups the others do: Display (with Decay and Show Labels where
+# they mean something), Colors (Color Style + Match Main Visualizer),
+# Frequency Range for the spectrum-based ones, Background and Window.
+# ---------------------------------------------------------------------------
+
+def decay_scale() -> Scale:
+    return Scale(
+        attr="decay",
+        title="Decay",
+        subtitle="How slowly it falls back after a loud moment",
+        min=0.5,
+        max=0.98,
+        step=0.01,
+        format_fn=lambda v: f"{v:.2f}",
+    )
+
+
+def radial_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="radial_style", title="Style",
+                   options=[("bars", "Bars"), ("line", "Line"), ("dots", "Dots")]),
+            Scale(attr="num_bars", title="Bars", min=8, max=96, step=1),
+            Scale(attr="radial_inner", title="Inner Radius", min=0.1, max=0.7, step=0.05,
+                  format_fn=format_percent),
+            Scale(attr="radial_height_scale", title="Height Scale", min=0.25, max=2.0, step=0.05,
+                  format_fn=format_times),
+            Toggle(attr="radial_mirror", title="Mirror",
+                   subtitle="Bass at the top, treble down both sides"),
+            Toggle(attr="radial_bass_glow", title="Bass Glow", subtitle="The centre glows with the bass"),
+            Scale(attr="radial_spin", title="Spin", min=-90, max=90, step=1, format_fn=format_dps),
+            decay_scale(),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(
+            gradient_direction_attr="radial_gradient_direction",
+            gradient_direction_choices=[("around", "Around the Ring"), ("outward", "Outward")],
+        ),
+        peak_hold_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def chroma_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="chroma_style", title="Style",
+                   options=[("keys", "Keyboard"), ("bars", "Bars"), ("wheel", "Circle of Fifths")]),
+            Toggle(attr="chroma_relative", title="Strongest Note Full",
+                   subtitle="Scale to the loudest note, so quiet music shows as clearly"),
+            decay_scale(),
+            Toggle(attr="show_labels", title="Show Note Names"),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def loudness_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="loudness_style", title="Style",
+                   options=[("mirrored", "Mirrored"), ("filled", "Filled"), ("line", "Line")]),
+            Scale(attr="loudness_seconds", title="History", min=5, max=60, step=1,
+                  format_fn=lambda v: f"{v:.0f} s"),
+            Scale(attr="loudness_window", title="Averaging", subtitle="Longer is smoother",
+                  min=0.05, max=3.0, step=0.05, format_fn=lambda v: f"{v:.2f} s"),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def speaker_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="speaker_excursion", title="Excursion", subtitle="How far the cone moves",
+                  min=0.25, max=2.0, step=0.05, format_fn=format_times),
+            Toggle(attr="speaker_tweeter", title="Tweeter", subtitle="A small driver for the treble"),
+            Toggle(attr="speaker_glow", title="Glow"),
+            decay_scale(),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def stereo_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="num_bars", title="Bands", min=8, max=64, step=1),
+            Scale(attr="stereo_dot_size", title="Dot Size", min=0.5, max=3.0, step=0.1,
+                  format_fn=format_times),
+            Toggle(attr="stereo_trails", title="Trails"),
+            decay_scale(),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def rings_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="rings_style", title="Style", options=[("rings", "Rings"), ("discs", "Discs")]),
+            Scale(attr="rings_count", title="Rings", min=3, max=10, step=1),
+            Scale(attr="rings_swell", title="Swell", min=0.25, max=2.0, step=0.05, format_fn=format_times),
+            decay_scale(),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def trails_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="trails_persistence", title="Persistence", subtitle="How slowly the trace fades",
+                  min=0.5, max=0.98, step=0.01, format_fn=lambda v: f"{v:.2f}"),
+            Scale(attr="trails_line_width", title="Line Width", min=0.5, max=5.0, step=0.25,
+                  format_fn=format_px),
+            Toggle(attr="trails_glow", title="Glow"),
+            Toggle(attr="trails_goniometer", title="Goniometer", subtitle="Mid up, side across"),
+            Scale(attr="trails_zoom", title="Zoom", min=0.25, max=4.0, step=0.05, format_fn=format_times),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def tunnel_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="num_bars", title="Points Around", min=8, max=64, step=1),
+            Scale(attr="tunnel_rings", title="Rings", min=8, max=48, step=1),
+            Scale(attr="tunnel_speed", title="Speed", min=0.25, max=3.0, step=0.05, format_fn=format_times),
+            Scale(attr="tunnel_bulge", title="Bulge", min=0.0, max=2.0, step=0.05, format_fn=format_times),
+            Scale(attr="tunnel_twist", title="Twist", min=-90, max=90, step=1, format_fn=format_dps),
+            Toggle(attr="tunnel_filled", title="Filled"),
+            decay_scale(),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def dynamics_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="dynamics_window", title="Window", subtitle="Seconds the ratio is measured over",
+                  min=0.5, max=10.0, step=0.5, format_fn=lambda v: f"{v:.1f} s"),
+            Toggle(attr="dynamics_show_history", title="Show History"),
+            Toggle(attr="show_labels", title="Show Labels"),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def tuner_settings() -> list:
+    return [
+        Group("Display", [
+            Choice(attr="tuner_style", title="Style", options=[("needle", "Needle"), ("strip", "Strip")]),
+            Scale(attr="tuner_reference", title="A4 Reference", min=415, max=466, step=1,
+                  format_fn=lambda v: f"{v:.0f} Hz"),
+            Scale(attr="decay", title="Smoothing", min=0.5, max=0.95, step=0.01,
+                  format_fn=lambda v: f"{v:.2f}"),
+            Toggle(attr="show_labels", title="Show Frequency"),
+        ]),
+        color_group(),
+        frequency_range_group(),
+        background_group(),
+        window_group(),
+    ]
+
+
+def fountain_settings() -> list:
+    return [
+        Group("Display", [
+            Scale(attr="fountain_rate", title="Amount", min=0.25, max=3.0, step=0.05, format_fn=format_times),
+            Scale(attr="fountain_height", title="Height", subtitle="How high the bass throws it",
+                  min=0.25, max=1.5, step=0.05, format_fn=format_times),
+            Scale(attr="fountain_gravity", title="Gravity", min=0.3, max=2.5, step=0.05, format_fn=format_times),
+            Scale(attr="fountain_size", title="Particle Size", min=0.5, max=3.0, step=0.1, format_fn=format_times),
+            Scale(attr="fountain_nozzles", title="Jets", min=1, max=5, step=1),
+            Toggle(attr="fountain_sparks", title="Sparks", subtitle="Fly off with the treble"),
+            decay_scale(),
+        ]),
+        color_group(),
+        background_group(),
+        window_group(),
+    ]
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -710,6 +924,17 @@ KIND_REGISTRY = {
     "spectrum": spectrum_settings,
     "spectrogram": spectrogram_settings,
     "waterfall": waterfall_settings,
+    "radial": radial_settings,
+    "chroma": chroma_settings,
+    "loudness": loudness_settings,
+    "speaker": speaker_settings,
+    "stereo": stereo_settings,
+    "rings": rings_settings,
+    "trails": trails_settings,
+    "tunnel": tunnel_settings,
+    "dynamics": dynamics_settings,
+    "tuner": tuner_settings,
+    "fountain": fountain_settings,
 }
 
 # Attrs that persist per kind but have no descriptor row. This is the

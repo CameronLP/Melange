@@ -73,6 +73,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `osc.py`, `peak.py`, `vstest.py`, `square.py`, `fit.py` | Oscilloscope, Peak, Vector Scope, square scopes, 3D framing |
 | `outline.py`, `npbg.py`, `ph2.py` | Now Playing outline, background, placeholder icon |
 | `rc.py`, `off.py`, `turnon.py`, `qw.py`, `sidebar.py` | Main window: right-click menu, Main Visualizer off/Turn On, quick wins, sidebar shortcuts |
+| `newkinds.py` | The eleven newer kinds (Radial Spectrum to Particle Fountain): the music changes each picture; every style, Color Style, Match and size draws; settings open. Known inputs give known readings: 440, 261.6, 110 and 82.4 Hz tones read A4, C4, A2 and E2 within 5 cents, a rich G3 isn't read as an overtone; a C major chord lights C, E and G; hard-left, centred and hard-right tones sit left, centre and right; a -6 dBFS sine reads -9 dB loudness and 3 dB dynamics; bass moves the inner ring, the low radial bars and the speaker cone (treble only the tweeter); louder bass throws the fountain higher and treble throws sparks; the animated kinds settle and stop drawing when the audio stops, draw at the Frame Rate and stop their timer on close; Reset All clears history. |
 
 Known test-only failures: `persist.py` reports 3 `view_hint_shown`
 mismatches (the one-time 3D hint correctly re-shows), and `qw.py` has

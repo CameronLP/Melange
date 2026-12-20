@@ -62,9 +62,16 @@ that react to the same audio.
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
   screen. They keep playing while the main window is minimized or covered.
-- **Mini visualizers.** Eight kinds, each in its own small window: VU Meter,
-  Peak Meter, Spectrum, Spectrogram, Oscilloscope, X-Y Scope, Vector Scope
-  and 3D Waterfall.
+- **Mini visualizers.** Nineteen kinds, each in its own small window:
+  - Meters: VU Meter, Peak Meter, Loudness History, Dynamics Meter and Tuner.
+  - Scopes: X-Y Scope, Oscilloscope, Vector Scope, Lissajous Trails and
+    Stereo Field.
+  - Spectrum: Spectrum, Spectrogram, 3D Waterfall, Radial Spectrum, Frequency
+    Rings and Chromagram (which notes are playing).
+  - Animated: Speaker, Tunnel and Particle Fountain.
+
+  Each one draws the sound directly every frame rather than waiting for
+  detected beats, so it follows the music reliably.
   - Thirteen colour palettes, or colours matched to the main visualizer.
   - Backgrounds that follow the system theme or the main visualizer, or are
     light, dark, transparent or a colour of your own. The Visualizers sidebar
