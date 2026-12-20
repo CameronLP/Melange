@@ -1,5 +1,7 @@
 # Utah Teapot: turns on its own timer and redraws; music spins it faster
 # and a beat makes the lid hop (and land); Lid Hops off keeps it shut;
+# loud music makes steam, glow, wobble and a beat pulse, each of which
+# can be turned off;
 # standing still (no spin, no music) doesn't redraw; dragging rotates the
 # view and Reset View restores it; each style draws; a frame rate change
 # keeps it going; closing stops it.
@@ -53,8 +55,41 @@ def run(win):
         peak, _ = hop_peak()
         check("Lid Hops on the Beat off: the lid stays shut", peak == 0.0)
         aw.teapot_lid_hop = True
-        # Standing still: no spin, no music -> no redraws.
+        # Reactions: a loud stretch with beats, then each one off.
+        def loud_stretch():
+            aw.teapot_energy_history.clear(); aw.teapot_beat_cooldown = 0.0
+            aw.teapot_heat = aw.teapot_wobble_amount = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
+            aw.left = aw.right = [v * 0.05 for v in loud]
+            for _ in range(30): aw.teapot_tick()
+            pulse = 0.0
+            for k in range(120):
+                aw.left = aw.right = loud if k % 20 == 0 or k > 50 else [v * 0.4 for v in loud]
+                aw.teapot_tick(); pulse = max(pulse, aw.teapot_pulse_level)
+            return dict(heat=aw.teapot_heat, puffs=len(aw.teapot_puffs), wobble=aw.teapot_wobble_amount, pulse=pulse)
+        on = loud_stretch()
+        check("loud music: steam puffs from the spout", on["puffs"] > 5, f"{on['puffs']} puffs")
+        check("loud music: it heats up (glow)", on["heat"] > 0.5, f"heat {on['heat']:.2f}")
+        check("loud music: it wobbles", on["wobble"] > 0.3, f"wobble {on['wobble']:.2f}")
+        check("a beat makes it pulse", on["pulse"] > 0.5, f"pulse {on['pulse']:.2f}")
+        aw.teapot_style = "flat"
+        def body_rgb():
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
+            aw.draw_with_colors(aw.drawing_area, cairo.Context(surf), 300, 240); surf.flush()
+            data = surf.get_data(); i = (130 * 300 + 150) * 4
+            return data[i + 2], data[i + 1], data[i]
+        hot = body_rgb()
+        check("glowing: drawn hotter (redder) than its own color", hot[0] > hot[2] + 60, f"body RGB {hot}")
+        aw.teapot_steam = aw.teapot_glow = aw.teapot_wobble = aw.teapot_pulse = False
+        off = loud_stretch()
+        cold = body_rgb()
+        check("each reaction off: no steam, glow, wobble or pulse",
+              off["puffs"] == 0 and off["wobble"] == 0 and off["pulse"] == 0 and abs(cold[0] - cold[2]) < 40, f"{off}, body RGB {cold}")
+        aw.teapot_steam = aw.teapot_glow = aw.teapot_wobble = aw.teapot_pulse = True
+        aw.teapot_style = "smooth"
+        # Standing still: no spin, no music -> no redraws, once it has
+        # cooled down and the steam has gone.
         aw.teapot_spin_speed = 0; aw.left = aw.right = quiet; aw.teapot_level = 0.0
+        aw.teapot_heat = aw.teapot_wobble_amount = aw.teapot_pulse_level = 0.0; aw.teapot_puffs.clear()
         GLib.timeout_add(200, idle_start); return False
     def idle_start():
         frames = aw.frames_drawn

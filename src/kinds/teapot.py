@@ -24,6 +24,7 @@ hops on the beat."""
 from collections import deque
 from functools import lru_cache
 import math
+import random
 
 import cairo
 from gi.repository import Gdk, GLib
@@ -39,6 +40,22 @@ TEAPOT_CAMERA_DISTANCE = 4.0
 
 # How high the lid hops on a full beat, in teapot radii.
 TEAPOT_LID_HOP = 0.22
+
+# Reactions, at Audio Reactivity 1x:
+# Wobble: rocking on its base, up to this many degrees, this often.
+TEAPOT_WOBBLE_DEGREES = 9.0
+TEAPOT_WOBBLE_HZ = 1.8
+# Pulse: a beat swells it by this much, gone in about a quarter second.
+TEAPOT_PULSE = 0.09
+# Glow: heats toward this color as the music stays loud (about a
+# second to warm up, a few to cool down).
+TEAPOT_HOT = (1.0, 0.32, 0.08)
+# Steam: puffs per second at full heat, extra puffs per beat, and how
+# long one lasts (seconds).
+TEAPOT_STEAM_RATE = 22.0
+TEAPOT_STEAM_BURST = 5
+TEAPOT_STEAM_LIFE = 1.6
+TEAPOT_STEAM_MAX = 60
 
 # Light from the upper left, toward the viewer, in view space.
 _LIGHT = (-0.5, 0.6, 0.65)
@@ -193,7 +210,12 @@ def teapot_mesh(detail):
     ]
     # The rim's inner edge: radius 1.4 at z 2.4 in the original units.
     opening = ((2.4 - center[2]) / radius, 1.4 / radius, (-center[0] / radius, -center[1] / radius))
-    return tuple(vertices), tuple(normals), tuple(quads), tuple(lid), opening
+    # Where steam comes out (the spout's lip), and the bottom it rocks on.
+    landmarks = {
+        "spout": ((3.3 - center[0]) / radius, -center[1] / radius, (2.5 - center[2]) / radius),
+        "bottom": (-center[0] / radius, -center[1] / radius, min(p[2] for p in vertices)),
+    }
+    return tuple(vertices), tuple(normals), tuple(quads), tuple(lid), opening, landmarks
 
 
 def _rgba(spec):
@@ -216,6 +238,10 @@ class TeapotMixin:
         self.teapot_spin_speed = 25.0
         self.teapot_reactivity = 1.0
         self.teapot_lid_hop = True
+        self.teapot_steam = True
+        self.teapot_glow = True
+        self.teapot_wobble = True
+        self.teapot_pulse = True
         self.teapot_beat_sensitivity = 1.4
 
         azimuth, elevation = VIEW_DEFAULTS["teapot"]
@@ -234,6 +260,15 @@ class TeapotMixin:
         self.teapot_energy_history = deque(maxlen=60)
         self.teapot_timer = None
         self.teapot_drawn_palette = None
+        # Reaction state: heat (0..1, slow), wobble size and phase, the
+        # beat pulse (1 on a beat, decaying), and steam puffs in world
+        # space: [x, y, z, vx, vy, vz, age].
+        self.teapot_heat = 0.0
+        self.teapot_wobble_amount = 0.0
+        self.teapot_wobble_phase = 0.0
+        self.teapot_pulse_level = 0.0
+        self.teapot_puffs = []
+        self.teapot_steam_due = 0.0
 
     # --- motion ---------------------------------------------------------
 
@@ -262,28 +297,49 @@ class TeapotMixin:
             self.teapot_spin = (self.teapot_spin + math.radians(speed) * dt) % (2 * math.pi)
             moved = True
 
-        # Lid: a beat (a jump above the recent average, as in DVD
-        # Bounce) throws it up; gravity brings it back down.
-        if self.teapot_lid_hop:
-            history = self.teapot_energy_history
-            average = sum(history) / len(history) if history else 0.0
-            history.append(raw)
-            self.teapot_beat_cooldown = max(0.0, self.teapot_beat_cooldown - dt)
-            if (
-                self.teapot_beat_cooldown <= 0.0
-                and self.teapot_lid <= 0.0
-                and raw > 0.08
-                and raw > average * self.teapot_beat_sensitivity
-                and self.teapot_reactivity > 0
-            ):
-                # Up and back down in about a third of a second.
-                self.teapot_lid_velocity = 6.0 * min(1.5, self.teapot_reactivity)
-                self.teapot_beat_cooldown = 0.12
+        reactivity = self.teapot_reactivity
+        beat = self.teapot_detect_beat(raw, dt)
+
+        # Lid: a beat throws it up; gravity brings it back down.
+        if beat and self.teapot_lid_hop and self.teapot_lid <= 0.0:
+            # Up and back down in about a third of a second.
+            self.teapot_lid_velocity = 6.0 * min(1.5, reactivity)
         if self.teapot_lid > 0.0 or self.teapot_lid_velocity > 0.0:
             self.teapot_lid_velocity -= 36.0 * dt
             self.teapot_lid = max(0.0, self.teapot_lid + self.teapot_lid_velocity * dt)
             if self.teapot_lid == 0.0:
                 self.teapot_lid_velocity = 0.0
+            moved = True
+
+        # Pulse: swells on a beat.
+        if beat and self.teapot_pulse:
+            self.teapot_pulse_level = 1.0
+        if self.teapot_pulse_level > 0.0:
+            self.teapot_pulse_level = self.teapot_pulse_level * 0.82 if self.teapot_pulse_level > 0.01 else 0.0
+            moved = True
+
+        # Heat: warms up with sustained loudness, cools slowly.
+        target = min(1.0, self.teapot_level * reactivity) if (self.teapot_glow or self.teapot_steam) else 0.0
+        rate = 1.0 if target > self.teapot_heat else 0.3
+        heat = self.teapot_heat + (target - self.teapot_heat) * min(1.0, rate * dt)
+        self.teapot_heat = heat if heat > 0.002 else 0.0
+        if self.teapot_glow and self.teapot_heat > 0.0:
+            moved = True
+
+        # Wobble: rocks harder the louder it is; a beat gives it a kick.
+        if self.teapot_wobble:
+            target = min(1.5, self.teapot_level * reactivity) + (0.6 * reactivity if beat else 0.0)
+            self.teapot_wobble_amount += (target - self.teapot_wobble_amount) * min(1.0, 4.0 * dt)
+        else:
+            self.teapot_wobble_amount = 0.0
+        if self.teapot_wobble_amount > 0.005:
+            self.teapot_wobble_phase = (self.teapot_wobble_phase + 2 * math.pi * TEAPOT_WOBBLE_HZ * dt) % (2 * math.pi)
+            moved = True
+        elif self.teapot_wobble_amount:
+            self.teapot_wobble_amount = 0.0
+            moved = True
+
+        if self.teapot_step_steam(dt, beat):
             moved = True
 
         # Matching the main visualizer: its color moved.
@@ -295,6 +351,66 @@ class TeapotMixin:
         if moved:
             self.drawing_area.queue_draw()
         return True
+
+    def teapot_detect_beat(self, raw, dt):
+        """A beat: a jump above the recent average loudness (DVD
+        Bounce's energy threshold), at most every 0.12 s."""
+
+        history = self.teapot_energy_history
+        average = sum(history) / len(history) if history else 0.0
+        history.append(raw)
+        self.teapot_beat_cooldown = max(0.0, self.teapot_beat_cooldown - dt)
+        if (
+            self.teapot_beat_cooldown <= 0.0
+            and raw > 0.08
+            and raw > average * self.teapot_beat_sensitivity
+            and self.teapot_reactivity > 0
+        ):
+            self.teapot_beat_cooldown = 0.12
+            return True
+        return False
+
+    def teapot_step_steam(self, dt, beat):
+        """Move the puffs, and let out new ones: steadily with heat, a
+        few at once on a beat. Whether there's any steam to draw."""
+
+        puffs = self.teapot_puffs
+        for puff in puffs:
+            puff[0] += puff[3] * dt
+            puff[1] += puff[4] * dt
+            puff[2] += puff[5] * dt
+            puff[3] *= 0.97
+            puff[4] *= 0.97
+            puff[6] += dt
+        puffs[:] = [puff for puff in puffs if puff[6] < TEAPOT_STEAM_LIFE]
+
+        if not self.teapot_steam:
+            puffs.clear()
+            self.teapot_steam_due = 0.0
+            return False
+
+        self.teapot_steam_due += TEAPOT_STEAM_RATE * self.teapot_heat ** 1.5 * dt
+        count = int(self.teapot_steam_due)
+        self.teapot_steam_due -= count
+        if beat:
+            count += max(1, round(TEAPOT_STEAM_BURST * min(1.5, self.teapot_reactivity)))
+
+        if count:
+            # The spout turns with the teapot; puffs, once out, don't.
+            x, y, z = teapot_mesh(int(self.teapot_detail))[5]["spout"]
+            c, s = math.cos(self.teapot_spin), math.sin(self.teapot_spin)
+            x, y = x * c - y * s, x * s + y * c
+            out_x, out_y = c, s  # the spout points along +x before spinning
+            for _ in range(min(count, TEAPOT_STEAM_MAX - len(puffs))):
+                speed = random.uniform(0.15, 0.35)
+                puffs.append([
+                    x, y, z,
+                    out_x * speed + random.uniform(-0.08, 0.08),
+                    out_y * speed + random.uniform(-0.08, 0.08),
+                    random.uniform(0.35, 0.6),
+                    0.0,
+                ])
+        return bool(puffs)
 
     # --- view -----------------------------------------------------------
 
@@ -325,11 +441,36 @@ class TeapotMixin:
         ca, sa = math.cos(angle), math.sin(angle)
         ce, se = math.cos(self.teapot_elevation), math.sin(self.teapot_elevation)
         scale = min(width, height) * 0.42 * self.teapot_zoom
+        scale *= 1.0 + TEAPOT_PULSE * self.teapot_pulse_level * min(1.5, self.teapot_reactivity)
+
+        # Wobble: rocks spout-down/spout-up and a little side to side,
+        # pivoting on its bottom.
+        amount = math.radians(TEAPOT_WOBBLE_DEGREES) * self.teapot_wobble_amount
+        phase = self.teapot_wobble_phase
+        rock, sway = amount * math.sin(phase), amount * 0.45 * math.sin(phase * 0.5 + 1.0)
+        cr_, sr_ = math.cos(rock), math.sin(rock)
+        cs_, ss_ = math.cos(sway), math.sin(sway)
+        _, _, _, _, _, landmarks = teapot_mesh(int(self.teapot_detail))
+        px, py, pz = landmarks["bottom"]
+        wobbling = amount > 1e-4
+
+        def tilt(x, y, z, about_pivot):
+            if not wobbling:
+                return x, y, z
+            if about_pivot:
+                x, y, z = x - px, y - py, z - pz
+            # About y (rock), then about x (sway).
+            x, z = x * cr_ + z * sr_, -x * sr_ + z * cr_
+            y, z = y * cs_ - z * ss_, y * ss_ + z * cs_
+            if about_pivot:
+                x, y, z = x + px, y + py, z + pz
+            return x, y, z
         cx = width / 2 + self.teapot_pan_x * width
         cy = height / 2 + self.teapot_pan_y * height
         distance = TEAPOT_CAMERA_DISTANCE
 
-        def rotate(x, y, z):
+        def rotate(x, y, z, normal=False):
+            x, y, z = tilt(x, y, z, not normal)
             x1 = x * ca - y * sa
             y1 = x * sa + y * ca
             # Screen right x1, up z, toward the viewer -y1; then the
@@ -340,6 +481,13 @@ class TeapotMixin:
             f = distance / (distance - vz)
             return cx + vx * f * scale, cy - vy * f * scale
 
+        def world(x, y, z):
+            # Steam: the camera only, no spin or wobble.
+            x1 = x * math.cos(self.teapot_azimuth) - y * math.sin(self.teapot_azimuth)
+            y1 = x * math.sin(self.teapot_azimuth) + y * math.cos(self.teapot_azimuth)
+            return x1, z * ce + y1 * se, -y1 * ce + z * se
+
+        self.teapot_world_to_view = world
         return rotate, to_screen
 
     def teapot_view_points(self, vertices, lid_flags, rotate):
@@ -357,14 +505,16 @@ class TeapotMixin:
         """What to draw, back to front: (depth, points, colors), one
         color per point (Smooth) or one for the whole quad (Flat)."""
 
-        vertices, normals, quads, lid_flags, opening = teapot_mesh(int(self.teapot_detail))
+        vertices, normals, quads, lid_flags, opening, _ = teapot_mesh(int(self.teapot_detail))
         rotate, to_screen = self.teapot_projection(width, height)
         view = self.teapot_view_points(vertices, lid_flags, rotate)
         screen = [to_screen(*v) for v in view]
-        view_normals = [rotate(*n) for n in normals]
+        view_normals = [rotate(*n, normal=True) for n in normals]
 
-        color = self.teapot_color
-        base = (color.red, color.green, color.blue)
+        base = self.teapot_base_color()
+        glow = self.teapot_glow_amount()
+        # Glowing: some light of its own, in the hot color.
+        emit = tuple(h * glow * 0.45 for h in TEAPOT_HOT)
         lx, ly, lz = TEAPOT_LIGHT
         hx, hy, hz = TEAPOT_HALF_VECTOR
         glossy = self.teapot_glossy
@@ -375,7 +525,7 @@ class TeapotMixin:
             highlight = 0.0
             if glossy:
                 highlight = max(0.0, n[0] * hx + n[1] * hy + n[2] * hz) ** 48 * 0.7
-            return tuple(min(1.0, c * light + highlight) for c in base)
+            return tuple(min(1.0, c * light + e + highlight) for c, e in zip(base, emit))
 
         smooth = self.teapot_style == "smooth"
         vertex_colors = [shade(n) for n in view_normals] if smooth else None
@@ -423,6 +573,17 @@ class TeapotMixin:
         items.sort(key=lambda item: item[0])
         return items
 
+    def teapot_glow_amount(self):
+
+        return min(1.0, self.teapot_heat) if self.teapot_glow else 0.0
+
+    def teapot_base_color(self):
+        """The teapot's color, heated toward TEAPOT_HOT by the glow."""
+
+        color = self.teapot_color
+        glow = self.teapot_glow_amount() * 0.7
+        return tuple(c + (h - c) * glow for c, h in zip((color.red, color.green, color.blue), TEAPOT_HOT))
+
     def draw_teapot(self, cr, width, height):
 
         self.paint_background(cr)
@@ -430,9 +591,47 @@ class TeapotMixin:
         if width <= 0 or height <= 0:
             return
 
+        # Steam behind the teapot first, the rest after it.
+        _, to_screen = self.teapot_projection(width, height)
+        puffs = self.teapot_steam_view(to_screen, min(width, height))
+        self.draw_teapot_steam(cr, [p for p in puffs if p[0] < 0])
+
         if self.teapot_style == "wireframe":
             self.draw_teapot_wireframe(cr, width, height)
-            return
+        else:
+            self.draw_teapot_surface(cr, width, height)
+
+        self.draw_teapot_steam(cr, [p for p in puffs if p[0] >= 0])
+
+    def teapot_steam_view(self, to_screen, size):
+        """Puffs as (depth, x, y, radius, alpha), far to near."""
+
+        world = self.teapot_world_to_view
+        out = []
+        for x, y, z, _, _, _, age in self.teapot_puffs:
+            vx, vy, vz = world(x, y, z)
+            sx, sy = to_screen(vx, vy, vz)
+            t = age / TEAPOT_STEAM_LIFE
+            radius = size * self.teapot_zoom * (0.025 + 0.07 * t)
+            # Fades in quickly, out slowly.
+            alpha = min(1.0, t * 8.0) * (1.0 - t) ** 1.3 * 0.55
+            out.append((vz, sx, sy, radius, alpha))
+        out.sort()
+        return out
+
+    @staticmethod
+    def draw_teapot_steam(cr, puffs):
+
+        for _, x, y, radius, alpha in puffs:
+            puff = cairo.RadialGradient(x, y, 0, x, y, radius)
+            puff.add_color_stop_rgba(0.0, 1, 1, 1, alpha)
+            puff.add_color_stop_rgba(0.6, 1, 1, 1, alpha * 0.45)
+            puff.add_color_stop_rgba(1.0, 1, 1, 1, 0.0)
+            cr.set_source(puff)
+            cr.arc(x, y, radius, 0, 2 * math.pi)
+            cr.fill()
+
+    def draw_teapot_surface(self, cr, width, height):
 
         items = self.teapot_items(width, height)
 
@@ -466,7 +665,7 @@ class TeapotMixin:
     def draw_teapot_wireframe(self, cr, width, height):
         """Every patch's grid lines, see-through."""
 
-        vertices, _, quads, lid_flags, _ = teapot_mesh(int(self.teapot_detail))
+        vertices, _, quads, lid_flags, _, _ = teapot_mesh(int(self.teapot_detail))
         rotate, to_screen = self.teapot_projection(width, height)
         screen = [to_screen(*v) for v in self.teapot_view_points(vertices, lid_flags, rotate)]
 
@@ -477,7 +676,7 @@ class TeapotMixin:
             cr.line_to(screen[d][0], screen[d][1])
             cr.close_path()
 
-        color = self.teapot_color
-        cr.set_source_rgba(color.red, color.green, color.blue, 0.85)
+        r, g, b = self.teapot_base_color()
+        cr.set_source_rgba(r, g, b, 0.85)
         cr.set_line_width(max(0.75, min(width, height) / 400))
         cr.stroke()
