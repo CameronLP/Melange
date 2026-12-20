@@ -37,7 +37,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, Gst, GObject, Pango
 from melange.mirror_window import MirrorWindow
 from melange.aux_window import AuxVisualizerWindow, update_main_visualizer_palette, reset_all_saved_settings, FFT_SIZE, spectrum_magnitudes, SPECTRAL_AUX_KINDS, MONO_ONLY_AUX_KINDS, SharedSpectrum
-from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT
+from melange.mini_visualizer_base import palette_color, MAIN_DOMINANT, make_fps_label
 from melange.now_playing import NowPlayingWatcher
 from melange import projectm_view
 from melange.preset_manager import PresetManager
@@ -468,6 +468,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         self.paused_badge.set_visible(False)
         webview_overlay.add_overlay(self.paused_badge)
 
+        self.fps_label = make_fps_label(margin=12)
+        webview_overlay.add_overlay(self.fps_label)
+
         # Shown in place of the visualizer while it's turned off (menu >
         # Main Visualizer) to run only the mini visualizers.
         self.main_off_page = Adw.StatusPage(
@@ -707,6 +710,10 @@ class MelangeWindow(Adw.ApplicationWindow):
         # Rolling FFT_SIZE mono buffer (deque: no per-chunk list copy -
         # see forward_audio_to_aux_windows).
         self.shared_spectrum_buffer = deque(maxlen=FFT_SIZE)
+        # FPS counter (see show_fps_changed).
+        self.show_fps = False
+        self.fps_timer = None
+        self.fps_last = None
         # Silence gate (see forward_audio_to_aux_windows): when the
         # current run of digital silence started, or None.
         self.silence_since = None
@@ -2715,7 +2722,7 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         # Cancel all pending timers so they don't fire on a closed window.
         for timer_name in (
-            "hide_timer", "opacity_fade_timer",
+            "hide_timer", "opacity_fade_timer", "fps_timer",
             "now_playing_scroll_timer", "now_playing_position_timer",
             "now_playing_auto_hide_timer", "now_playing_periodic_timer",
             "now_playing_fade_timer", "settings_save_timer", "pactl_event_timer",
@@ -4645,6 +4652,9 @@ class MelangeWindow(Adw.ApplicationWindow):
         rendering_group.add(self.build_framerate_control())
         rendering_group.add(self.build_render_scale_control())
         rendering_group.add(self.build_brightness_control())
+        rendering_group.add(self.build_toggle_row(
+            "Show FPS Counter", False, self.show_fps_changed, store_as="show_fps_row"
+        ))
 
         # What drives and draws the visuals - Audio and Rendering used to
         # be two separate, very short pages.
@@ -5219,6 +5229,52 @@ class MelangeWindow(Adw.ApplicationWindow):
         page.add(reset_group)
 
         return page
+
+    # --- FPS counter -----------------------------------------------------------
+
+    FPS_INTERVAL_MS = 1000
+
+    def show_fps_changed(self, enabled):
+        """One switch for the main window and every mini visualizer:
+        each shows the frames it actually drew in the last second."""
+
+        self.show_fps = bool(enabled)
+        self.fps_label.set_visible(self.show_fps)
+        for aux in self.aux_windows.values():
+            aux.fps_label.set_visible(self.show_fps)
+
+        if self.fps_timer is not None:
+            GLib.source_remove(self.fps_timer)
+            self.fps_timer = None
+        self.fps_last = None
+
+        if self.show_fps:
+            self.update_fps()
+            self.fps_timer = GLib.timeout_add(self.FPS_INTERVAL_MS, self.update_fps)
+
+        self.schedule_settings_save()
+
+    def update_fps(self):
+
+        now = time.monotonic()
+        counts = {"main": self.projectm_view.frames_drawn if self.projectm_view else 0}
+        for kind, aux in self.aux_windows.items():
+            counts[kind] = aux.frames_drawn
+
+        last = self.fps_last
+        self.fps_last = (now, counts)
+        if last is None:
+            return True
+
+        elapsed = max(now - last[0], 1e-3)
+
+        def rate(key):
+            return (counts[key] - last[1].get(key, counts[key])) / elapsed
+
+        self.fps_label.set_label(f"{rate('main'):.0f} FPS")
+        for kind, aux in self.aux_windows.items():
+            aux.fps_label.set_label(f"{rate(kind):.0f} FPS")
+        return True
 
     def on_mini_draw_in_silence_changed(self, enabled):
 

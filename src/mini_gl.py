@@ -1786,6 +1786,7 @@ class MiniGLCanvas(Gtk.GLArea):
 
         gl = _gl
         win = self.window
+        win.frames_drawn += 1
         width = max(1, self.get_width())
         height = max(1, self.get_height())
 

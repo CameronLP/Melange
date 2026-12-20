@@ -413,6 +413,10 @@ def _bass_level(samples):
 
 
 class ProjectMView(Gtk.GLArea):
+
+    # Frames drawn so far (the FPS counter reads the difference once a
+    # second). A class default so a cleared instance still reads as 0.
+    frames_drawn = 0
     """Renders presets it's told to load - navigation, history, the
     queue and cycling live in preset_manager.PresetManager."""
 
@@ -636,6 +640,8 @@ class ProjectMView(Gtk.GLArea):
     def draw_frame(self, framebuffer, width, height):
         """One frame into `framebuffer` (width x height device pixels):
         the GLArea's own, or detached_stage (render_detached)."""
+
+        self.frames_drawn += 1
 
         if self.paused and self.frozen is not None and not self.freeze_pending:
             _gl.glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)

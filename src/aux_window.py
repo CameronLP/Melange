@@ -58,6 +58,7 @@ from melange.mini_visualizer_base import (
     MAIN_PALETTE_VERSION,
     METER_STYLE_CHOICES,
     MiniVisualizerWindow,
+    make_fps_label,
     PALETTE_CHOICES,
     PALETTE_STOPS,
     PEAK_HOLD_COLOR_CHOICES,
@@ -743,6 +744,12 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         # "nav-arrow-visible" fade-with-the-header behavior, as the
         # main window's on-canvas favorite/queue buttons (window.py).
         content_overlay = Gtk.Overlay()
+
+        # FPS counter (Preferences > Visualizer > Show FPS Counter, one
+        # switch for every window): updated by the main window's timer.
+        self.fps_label = make_fps_label(margin=6)
+        self.fps_label.set_visible(getattr(primary, "show_fps", False))
+        content_overlay.add_overlay(self.fps_label)
 
         # GPU drawing (docs/mini-viz-gl-rewrite.md, opt-in for now): the
         # GL canvas draws the visualizer underneath, and drawing_area

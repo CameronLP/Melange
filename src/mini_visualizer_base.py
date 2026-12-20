@@ -459,7 +459,24 @@ BACKGROUND_LIGHT_RGB = (0.90, 0.90, 0.91)
 FRAME_RATE_CHOICES = [(0, "Unlimited"), (60, "60 fps"), (30, "30 fps"), (20, "20 fps"), (15, "15 fps"), (10, "10 fps")]
 
 
+def make_fps_label(margin):
+    """The small FPS readout in a window's top-left corner."""
+
+    label = Gtk.Label(label="– FPS", halign=Gtk.Align.START, valign=Gtk.Align.START)
+    label.add_css_class("fps-label")
+    label.set_margin_start(margin)
+    label.set_margin_top(margin)
+    label.set_can_target(False)
+    label.set_visible(False)
+    return label
+
+
 class MiniVisualizerWindow(Adw.ApplicationWindow):
+
+    # Frames of the visualizer drawn so far, Cairo or GL (the FPS
+    # counter reads the difference once a second). A class default so a
+    # closed, cleared window still reads as 0.
+    frames_drawn = 0
     """Base for the mini visualizer windows (see the module docstring).
     Subclasses provide draw_kind(area, cr, width, height) and the
     kind-specific state the shared code reads."""
@@ -1058,6 +1075,7 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
 
     def draw_with_colors(self, area, cr, width, height):
 
+        self.frames_drawn += 1
         with self.effective_colors():
             self.draw_kind(area, cr, width, height)
 
