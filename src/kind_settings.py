@@ -514,7 +514,7 @@ def teapot_settings() -> list:
             Scale(
                 attr="teapot_beat_sensitivity",
                 title="Beat Sensitivity",
-                subtitle="How big a jump in loudness counts as a beat",
+                subtitle="Higher catches more beats, including quieter ones",
                 min=1.05,
                 max=2.5,
                 step=0.05,

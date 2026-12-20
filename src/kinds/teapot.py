@@ -38,12 +38,17 @@ from melange.mini_visualizer_base import MAIN_PALETTE_VERSION, VIEW_DEFAULTS
 TEAPOT_CAMERA_DISTANCE = 4.0
 
 # How high the lid hops on a full beat, in teapot radii.
-TEAPOT_LID_HOP = 0.22
+TEAPOT_LID_HOP = 0.3
 
 # Reactions, at Audio Reactivity 1x:
-# Wobble: rocking on its base, up to this many degrees, this often.
+# Wobble: rocks on its base to the beat - each beat tips it this many
+# degrees to the other side, through a quick spring (TEAPOT_ROCK_HZ,
+# TEAPOT_ROCK_DAMPING) so the tip lands about 0.1 s after the beat;
+# without beats the lean fades over TEAPOT_ROCK_SETTLE seconds.
 TEAPOT_WOBBLE_DEGREES = 9.0
-TEAPOT_WOBBLE_HZ = 1.8
+TEAPOT_ROCK_HZ = 4.0
+TEAPOT_ROCK_DAMPING = 0.7
+TEAPOT_ROCK_SETTLE = 0.6
 # Pulse: a beat swells it by this much, gone in about a quarter second.
 TEAPOT_PULSE = 0.09
 # Glow: heats toward this color as the music stays loud (about a
@@ -52,7 +57,7 @@ TEAPOT_HOT = (1.0, 0.32, 0.08)
 # Steam: puffs per second at full heat and how long one lasts
 # (seconds). Steady steam keeps below TEAPOT_STEAM_STEADY_MAX puffs so
 # a beat's chuff always has room up to TEAPOT_STEAM_MAX.
-TEAPOT_STEAM_RATE = 22.0
+TEAPOT_STEAM_RATE = 8.0
 TEAPOT_STEAM_LIFE = 1.6
 TEAPOT_STEAM_STEADY_MAX = 50
 TEAPOT_STEAM_MAX = 75
@@ -65,9 +70,9 @@ TEAPOT_CHUFF_LIFE = 1.2
 # Lid: on a beat it's up at once, at this height (times
 # TEAPOT_LID_HOP, scaled by Audio Reactivity) - the top of the hop is
 # what reads as "the beat", so it lands on it rather than a rise later -
-# then falls back under TEAPOT_LID_GRAVITY, down in about 0.18 s.
+# then falls back under TEAPOT_LID_GRAVITY, down in about 0.24 s.
 TEAPOT_LID_HEIGHT = 0.47
-TEAPOT_LID_GRAVITY = 30.0
+TEAPOT_LID_GRAVITY = 16.0
 
 # Light from the upper left, toward the viewer, in view space.
 _LIGHT = (-0.5, 0.6, 0.65)
@@ -276,8 +281,10 @@ class TeapotMixin:
         # beat pulse (1 on a beat, decaying), and steam puffs in world
         # space: [x, y, z, vx, vy, vz, age].
         self.teapot_heat = 0.0
-        self.teapot_wobble_amount = 0.0
-        self.teapot_wobble_phase = 0.0
+        self.teapot_rock_angle = 0.0      # degrees, + tips the spout down
+        self.teapot_rock_velocity = 0.0
+        self.teapot_rock_target = 0.0
+        self.teapot_rock_side = 1.0
         self.teapot_pulse_level = 0.0
         self.teapot_puffs = []
         self.teapot_steam_due = 0.0
@@ -341,20 +348,32 @@ class TeapotMixin:
         if self.teapot_glow and self.teapot_heat > 0.0:
             moved = True
 
-        # Wobble: rocks harder the louder it is; a beat gives it a kick.
+        # Wobble: each beat tips it to the other side; a spring swings
+        # it there; with no beats it settles upright.
         if self.teapot_wobble:
-            target = min(1.5, self.teapot_level * reactivity)
-            self.teapot_wobble_amount += (target - self.teapot_wobble_amount) * min(1.0, 4.0 * dt)
             if beat:
-                # The kick lands on the beat, not eased in after it.
-                self.teapot_wobble_amount = min(2.0, self.teapot_wobble_amount + 0.5 * reactivity)
+                self.teapot_rock_side = -self.teapot_rock_side
+                self.teapot_rock_target = self.teapot_rock_side * TEAPOT_WOBBLE_DEGREES * min(1.5, reactivity)
+            else:
+                self.teapot_rock_target *= math.exp(-dt / TEAPOT_ROCK_SETTLE)
+                if abs(self.teapot_rock_target) < 0.05:
+                    self.teapot_rock_target = 0.0
+            stiffness = (2 * math.pi * TEAPOT_ROCK_HZ) ** 2
+            damping = 2 * TEAPOT_ROCK_DAMPING * math.sqrt(stiffness)
+            # Small substeps: the spring is stiff for a 1/30 s frame.
+            steps = max(1, int(dt / 0.004))
+            for _ in range(steps):
+                pull = stiffness * (self.teapot_rock_target - self.teapot_rock_angle) - damping * self.teapot_rock_velocity
+                self.teapot_rock_velocity += pull * dt / steps
+                self.teapot_rock_angle += self.teapot_rock_velocity * dt / steps
         else:
-            self.teapot_wobble_amount = 0.0
-        if self.teapot_wobble_amount > 0.005:
-            self.teapot_wobble_phase = (self.teapot_wobble_phase + 2 * math.pi * TEAPOT_WOBBLE_HZ * dt) % (2 * math.pi)
+            self.teapot_rock_target = 0.0
+            self.teapot_rock_velocity = 0.0
+            self.teapot_rock_angle = 0.0
+        if abs(self.teapot_rock_angle) > 0.05 or abs(self.teapot_rock_velocity) > 0.5:
             moved = True
-        elif self.teapot_wobble_amount:
-            self.teapot_wobble_amount = 0.0
+        elif self.teapot_rock_angle and not self.teapot_rock_target:
+            self.teapot_rock_angle = self.teapot_rock_velocity = 0.0
             moved = True
 
         if self.teapot_step_steam(dt, beat):
@@ -476,9 +495,9 @@ class TeapotMixin:
 
         # Wobble: rocks spout-down/spout-up and a little side to side,
         # pivoting on its bottom.
-        amount = math.radians(TEAPOT_WOBBLE_DEGREES) * self.teapot_wobble_amount
-        phase = self.teapot_wobble_phase
-        rock, sway = amount * math.sin(phase), amount * 0.45 * math.sin(phase * 0.5 + 1.0)
+        rock = math.radians(self.teapot_rock_angle)
+        sway = rock * 0.3
+        amount = abs(rock)
         cr_, sr_ = math.cos(rock), math.sin(rock)
         cs_, ss_ = math.cos(sway), math.sin(sway)
         _, _, _, _, _, landmarks = teapot_mesh(int(self.teapot_detail))
