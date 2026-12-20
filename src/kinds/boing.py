@@ -22,6 +22,7 @@ it goes. Music makes it bounce higher and spin faster."""
 
 import math
 
+import cairo
 from gi.repository import Gdk, GLib
 
 from melange.aux_common import VU_GAIN, rms
@@ -41,6 +42,16 @@ BOING_DRIFT_PER_SECOND = 0.22
 
 # Spin at Spin 1x (radians per second).
 BOING_SPIN = 2.2
+
+# Smooth style: each checker facet drawn as this many pieces per side,
+# shaded one by one, inside a perfectly round outline.
+BOING_SMOOTH_SUBDIVISIONS = 3
+
+# Squash on Impact: at the floor the ball is this much flatter (and
+# BOING_STRETCH wider); it eases out over this many radii of height.
+BOING_SQUASH = 0.22
+BOING_STRETCH = 0.16
+BOING_SQUASH_REACH = 0.5
 
 # Light from the upper left, toward the viewer (unit vector).
 _LIGHT = (-0.45, 0.55, 0.70)
@@ -70,6 +81,12 @@ class BoingMixin:
         self.boing_show_grid = True
         self.boing_grid_color = _rgba("#a040c8")
         self.boing_shadow = True
+        # Options, all off by default (the original look and motion):
+        # "classic" facets or "smooth" shading; a true gravity arc
+        # instead of |sin|; flattening at the floor.
+        self.boing_style = "classic"
+        self.boing_gravity = False
+        self.boing_squash = False
 
         # Motion: horizontal position as a fraction of the free width,
         # its direction, the bounce phase (0..1 per bounce) and the spin.
@@ -119,7 +136,9 @@ class BoingMixin:
         return True
 
     def boing_layout(self, width, height):
-        """(cx, cy, radius, floor_y) for the ball this frame."""
+        """(cx, cy, radius, floor_y, squash_x, squash_y) for the ball this
+        frame: its center, size, the floor line, and how much it's
+        stretched across and flattened (1.0, 1.0 unless squashing)."""
 
         radius = max(4.0, min(width, height) * self.boing_size / 2)
         floor_y = height - max(8.0, height * 0.14)
@@ -127,11 +146,29 @@ class BoingMixin:
         lowest_y = floor_y - radius
         cx = radius + (width - 2 * radius) * self.boing_x
 
-        # Bounce: |sin| makes the hard floor contact; music raises the
-        # top of the arc (from 55% of the room up to all of it).
+        # Bounce: |sin| makes the hard floor contact, or, with
+        # Realistic Bounce, a gravity parabola (same period and height;
+        # it leaves and meets the floor faster, 4 vs pi in height per
+        # bounce, and spends longer near the top). Music raises the top of the arc
+        # (from 55% of the room up to all of it).
         reach = min(1.0, 0.55 + 0.45 * self.boing_level * self.boing_reactivity)
-        lift = abs(math.sin(math.pi * self.boing_phase)) * (lowest_y - top_y) * reach
-        return cx, lowest_y - lift, radius, floor_y
+        phase = self.boing_phase
+        if self.boing_gravity:
+            arc = 4.0 * phase * (1.0 - phase)
+        else:
+            arc = abs(math.sin(math.pi * phase))
+        lift = arc * (lowest_y - top_y) * reach
+
+        squash_x = squash_y = 1.0
+        if self.boing_squash:
+            # Flattest touching the floor, easing out as it rises; the
+            # bottom stays on the floor.
+            contact = max(0.0, 1.0 - lift / (radius * BOING_SQUASH_REACH))
+            squash_y = 1.0 - BOING_SQUASH * contact
+            squash_x = 1.0 + BOING_STRETCH * contact
+
+        cy = lowest_y - lift + radius * (1.0 - squash_y)
+        return cx, cy, radius, floor_y, squash_x, squash_y
 
     def draw_boing_grid(self, cr, width, height, floor_y):
 
@@ -170,8 +207,10 @@ class BoingMixin:
                 cr.line_to(width, y)
             cr.stroke()
 
-    def boing_facets(self, cx, cy, radius):
-        """Visible facets, back to front: (depth, points, shade, color)."""
+    def boing_facets(self, cx, cy, radius, squash_x=1.0, squash_y=1.0, pieces=1):
+        """Visible facets, back to front: (depth, points, shade, color).
+        `pieces` splits each checker facet into pieces x pieces, each
+        shaded on its own (the Smooth style)."""
 
         cos_t, sin_t = math.cos(BOING_TILT), math.sin(BOING_TILT)
         lx, ly, lz = BOING_LIGHT
@@ -185,19 +224,22 @@ class BoingMixin:
             z = math.cos(lat) * math.cos(lon)
             return x * cos_t - y * sin_t, x * sin_t + y * cos_t, z
 
-        for band in range(BOING_BANDS):
-            lat0 = -math.pi / 2 + math.pi * band / BOING_BANDS
-            lat1 = lat0 + math.pi / BOING_BANDS
-            for segment in range(BOING_SEGMENTS):
-                lon0 = self.boing_angle + 2 * math.pi * segment / BOING_SEGMENTS
-                lon1 = lon0 + 2 * math.pi / BOING_SEGMENTS
+        bands, segments = BOING_BANDS * pieces, BOING_SEGMENTS * pieces
+        rx, ry = radius * squash_x, radius * squash_y
+        for band in range(bands):
+            lat0 = -math.pi / 2 + math.pi * band / bands
+            lat1 = lat0 + math.pi / bands
+            for segment in range(segments):
+                lon0 = self.boing_angle + 2 * math.pi * segment / segments
+                lon1 = lon0 + 2 * math.pi / segments
                 corners = [point(lat0, lon0), point(lat0, lon1), point(lat1, lon1), point(lat1, lon0)]
                 nx, ny, nz = point((lat0 + lat1) / 2, (lon0 + lon1) / 2)
                 if nz <= -0.02:
                     continue  # facing away
                 shade = 0.45 + 0.55 * max(0.0, nx * lx + ny * ly + nz * lz)
-                color = self.boing_color_a if (band + segment) % 2 == 0 else self.boing_color_b
-                points = [(cx + px * radius, cy - py * radius) for px, py, _ in corners]
+                checker = band // pieces + segment // pieces
+                color = self.boing_color_a if checker % 2 == 0 else self.boing_color_b
+                points = [(cx + px * rx, cy - py * ry) for px, py, _ in corners]
                 facets.append((nz, points, shade, color))
 
         facets.sort(key=lambda facet: facet[0])
@@ -210,19 +252,32 @@ class BoingMixin:
         if width <= 0 or height <= 0:
             return
 
-        cx, cy, radius, floor_y = self.boing_layout(width, height)
+        cx, cy, radius, floor_y, squash_x, squash_y = self.boing_layout(width, height)
+        smooth = self.boing_style == "smooth"
 
         if self.boing_show_grid:
             self.draw_boing_grid(cr, width, height, floor_y)
 
         if self.boing_shadow:
             cr.set_source_rgba(0, 0, 0, 0.45)
-            cr.arc(cx + radius * 0.35, cy + radius * 0.12, radius, 0, 2 * math.pi)
+            self.boing_ellipse(cr, cx + radius * 0.35, cy + radius * 0.12, radius * squash_x, radius * squash_y)
             cr.fill()
+
+        pieces = BOING_SMOOTH_SUBDIVISIONS if smooth else 1
+        facets = self.boing_facets(cx, cy, radius, squash_x, squash_y, pieces)
+
+        if smooth:
+            # A perfectly round outline: everything inside the ellipse,
+            # over a dark base so no background shows at the edge.
+            cr.save()
+            self.boing_ellipse(cr, cx, cy, radius * squash_x, radius * squash_y)
+            cr.clip()
+            cr.set_source_rgb(0.12, 0.04, 0.04)
+            cr.paint()
 
         cr.set_line_join(1)  # cairo.LINE_JOIN_ROUND: no hairline gaps
         cr.set_line_width(0.6)
-        for _, points, shade, color in self.boing_facets(cx, cy, radius):
+        for _, points, shade, color in facets:
             cr.move_to(*points[0])
             for x, y in points[1:]:
                 cr.line_to(x, y)
@@ -230,3 +285,36 @@ class BoingMixin:
             cr.set_source_rgb(color.red * shade, color.green * shade, color.blue * shade)
             cr.fill_preserve()
             cr.stroke()
+
+        if smooth:
+            self.draw_boing_gloss(cr, cx, cy, radius * squash_x, radius * squash_y)
+            cr.restore()
+
+    @staticmethod
+    def boing_ellipse(cr, cx, cy, rx, ry):
+
+        cr.save()
+        cr.translate(cx, cy)
+        cr.scale(max(rx, 0.1), max(ry, 0.1))
+        cr.new_sub_path()
+        cr.arc(0, 0, 1, 0, 2 * math.pi)
+        cr.restore()
+
+    def draw_boing_gloss(self, cr, cx, cy, rx, ry):
+        """Smooth style: a soft highlight toward the light and a darker
+        rim, so the ball reads as round and glossy."""
+
+        r = max(rx, ry)
+        hx, hy = cx - rx * 0.38, cy - ry * 0.42
+        highlight = cairo.RadialGradient(hx, hy, 0, hx, hy, r * 0.75)
+        highlight.add_color_stop_rgba(0.0, 1, 1, 1, 0.55)
+        highlight.add_color_stop_rgba(0.25, 1, 1, 1, 0.18)
+        highlight.add_color_stop_rgba(1.0, 1, 1, 1, 0.0)
+        cr.set_source(highlight)
+        cr.paint()
+
+        rim = cairo.RadialGradient(cx, cy, r * 0.55, cx, cy, r)
+        rim.add_color_stop_rgba(0.0, 0, 0, 0, 0.0)
+        rim.add_color_stop_rgba(1.0, 0, 0, 0, 0.35)
+        cr.set_source(rim)
+        cr.paint()

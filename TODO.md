@@ -334,6 +334,11 @@
         of a grid, spinning as it rolls; music raises the bounce and
         speeds the spin. tools/headless-tests/boing.py. The teapot is
         next.
+      - 2026-12-20: Boing Ball options, all off by default: Style
+        (Classic facets / Smooth: round outline, finer shading, a
+        gloss highlight), Realistic Bounce (gravity parabola instead
+        of |sin|; same height and period, so the difference is
+        subtle) and Squash on Impact.
 - [ ] persist.py fails one check on main: Waterfall's hidden
       `view_hint_shown` doesn't round-trip ("all settings round-trip").
       Found 2026-12-20 while adding Boing Ball; not investigated.
