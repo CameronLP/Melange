@@ -91,16 +91,6 @@ from melange.mini_visualizer_base import (
 from melange.aux_common import (  # noqa: F401 - shared constants and helpers
     SCOPE_BUFFER_SAMPLES,
     SCOPE_DEFAULT_TIME_BASE,
-    DVD_TEXT_ICON,
-    DVD_LOGO_RESOURCE,
-    DVD_LOGO_ASPECT,
-    TUX_ICON,
-    TUX_RESOURCE,
-    TUX_ASPECT,
-    DVD_ICON_CHOICES,
-    DVD_BASE_SIZE,
-    DVD_BOUNCE_COLOR_HEXES,
-    DVD_TICK_INTERVAL_MS,
     VU_STYLE_CHOICES,
     SPECTRUM_STYLE_CHOICES,
     SPECTRUM_GRADIENT_CHOICES,
@@ -118,7 +108,6 @@ from melange.aux_common import (  # noqa: F401 - shared constants and helpers
     SPECTRAL_AUX_KINDS,
     MONO_ONLY_AUX_KINDS,
     _HANN_WINDOW,
-    random_bounce_color,
     rms,
     _FFT_TABLES,
     _fft_tables,
@@ -145,9 +134,6 @@ from melange.kinds.vectorscope import VectorScopeMixin
 from melange.kinds.spectrum import SpectrumMixin
 from melange.kinds.spectrogram import SpectrogramMixin
 from melange.kinds.waterfall import WaterfallMixin
-from melange.kinds.dvd import DVDMixin
-from melange.kinds.boing import BoingMixin
-from melange.kinds.teapot import TeapotMixin
 
 
 class AuxVisualizerWindow(
@@ -162,9 +148,6 @@ class AuxVisualizerWindow(
     SpectrumMixin,
     SpectrogramMixin,
     WaterfallMixin,
-    DVDMixin,
-    BoingMixin,
-    TeapotMixin,
     MiniVisualizerWindow,
 ):
 
@@ -180,17 +163,9 @@ class AuxVisualizerWindow(
         self.hide_timer = None
         self.mouse_over_toolbar = False
 
-        # DVD Bounce wants more room to actually bounce around in, and
-        # the rotatable 3D kinds read as a cramped sliver at the
-        # default size, than the other, mostly-fixed-layout aux
-        # windows.
-        if kind == "dvd":
-            self.set_default_size(480, 320)
-        elif kind == "boing":
-            self.set_default_size(420, 320)
-        elif kind == "teapot":
-            self.set_default_size(420, 340)
-        elif kind == "waterfall":
+        # The rotatable 3D Waterfall reads as a cramped sliver at the
+        # default size of the other, mostly-fixed-layout aux windows.
+        if kind == "waterfall":
             self.set_default_size(520, 360)
         elif kind in ("xy", "vectorscope"):
             self.set_default_size(400, 400)
@@ -259,13 +234,10 @@ class AuxVisualizerWindow(
         self.background_mode = "system"
         self.main_bg_plain = False
         self.background_color = Gdk.RGBA()
-        # Starts as the theme's canvas shade (DVD: its near-black).
-        if kind == "dvd":
-            self.background_color.parse("#0d0d0d")
-        else:
-            r, g, b = self.theme_background_rgb()
-            self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
-            self.background_color.alpha = 1.0
+        # Starts as the theme's canvas shade.
+        r, g, b = self.theme_background_rgb()
+        self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
+        self.background_color.alpha = 1.0
         self.gain = 1.0
         self._shared_magnitudes = None
         self._dirty_timer = None
@@ -390,44 +362,7 @@ class AuxVisualizerWindow(
         self.vu_yellow_zone = 0.7
         self.vu_red_zone = 0.9
 
-        # DVD Bounce state. Position/velocity are in the drawing
-        # area's own pixel space and only meaningful once it has a
-        # real allocation - dvd_tick bails out until then. Starting
-        # velocity is arbitrary (not axis-aligned, so it doesn't
-        # immediately bounce straight back the way it came); direction
-        # only matters until the first wall hit reorients it.
-        self.icon_name = DVD_ICON_CHOICES[0][0]
-        self.dvd_speed_scale = 1.0
-        self.dvd_base_size = float(DVD_BASE_SIZE)
-        self.dvd_reactivity = 1.0
-        self.dvd_x = 40.0
-        self.dvd_y = 30.0
-        self.dvd_vx = 140.0
-        self.dvd_vy = 95.0
-        self.dvd_size = float(DVD_BASE_SIZE)
-        self.dvd_level = 0.0
-        self.dvd_color = random_bounce_color()
-        self.dvd_bg_color = Gdk.RGBA()
-        self.dvd_bg_color.parse("#0d0d0d")
-        self.dvd_timer = None
-        self._icon_cache_key = None
-        self._icon_pixbuf = None
-        self._dvd_logo_cache = {}
         self._projection_trig = (None, None, 1.0, 0.0, 1.0, 0.0)
-
-        # Beat pulse state (see dvd_tick) - separate from dvd_level's
-        # continuous VU-style ballistics.
-        self.dvd_beats_enabled = True
-        self.dvd_beat_sensitivity = 1.4
-        self.dvd_beat_pulse = 0.0
-        self.dvd_beat_cooldown = 0.0
-        self.dvd_energy_history = deque(maxlen=60)
-
-        # Boing Ball (kinds/boing.py).
-        self.init_boing_state()
-
-        # Utah Teapot (kinds/teapot.py).
-        self.init_teapot_state()
 
         self.toolbar_view.add_top_bar(self.header)
 
@@ -531,7 +466,6 @@ class AuxVisualizerWindow(
         # every window's native CSD behavior; it just doesn't get the
         # drag-from-anywhere convenience every other aux window kind
         # has.
-        # Utah Teapot works the same way (on_teapot_drag_*).
         if kind in VIEW_KINDS:
 
             rotate_gesture = Gtk.GestureDrag()
@@ -745,14 +679,6 @@ class AuxVisualizerWindow(
 
         self.connect("close-request", self.on_close_request)
 
-        if self.kind == "dvd":
-            self.dvd_timer = GLib.timeout_add(
-                self.tick_interval_ms(), self.dvd_tick
-            )
-        elif self.kind == "boing":
-            self.start_boing_timer()
-        elif self.kind == "teapot":
-            self.start_teapot_timer()
 
 
         # Built here, not up near settings_button's own construction -
@@ -870,13 +796,8 @@ class AuxVisualizerWindow(
 
     def frame_rate_changed(self):
 
-        if self.dvd_timer:
-            GLib.source_remove(self.dvd_timer)
-            self.dvd_timer = GLib.timeout_add(self.tick_interval_ms(), self.dvd_tick)
-        if self.boing_timer:
-            self.start_boing_timer()
-        if self.teapot_timer:
-            self.start_teapot_timer()
+        # Nothing to restart: push_audio reads frame_rate_cap per chunk.
+        pass
 
     def background_changed(self):
 
@@ -930,7 +851,6 @@ class AuxVisualizerWindow(
 
         self._color_mode_override = None
 
-        self._icon_cache_key = None
         
         # Clear runtime audio / buffer state
         self.vu_left = 0.0
@@ -1106,7 +1026,6 @@ class AuxVisualizerWindow(
     def load_saved_settings(self):
 
         saved = saved_kind_settings(self.kind)
-        valid_icons = {key for key, _ in DVD_ICON_CHOICES}
 
         for name in SAVED_SETTINGS:
             if name not in saved or not hasattr(self, name):
@@ -1115,9 +1034,6 @@ class AuxVisualizerWindow(
             value = decode_setting(saved[name], getattr(self, name))
 
             if value is None:
-                continue
-
-            if name == "icon_name" and value not in valid_icons:
                 continue
 
             setattr(self, name, value)
@@ -1131,7 +1047,6 @@ class AuxVisualizerWindow(
             self.scope_scale_x = saved["scope_zoom"]
             self.scope_scale_y = saved["scope_zoom"]
 
-        self._icon_cache_key = None
 
         # Before Style + Gradient + the Match slider, one "Color Mode"
         # held all of it (and heatmap Palettes offered Main Visualizer).
@@ -1190,13 +1105,6 @@ class AuxVisualizerWindow(
             self.background_color.red, self.background_color.green, self.background_color.blue = r, g, b
             self.background_color.alpha = 1.0
 
-        # DVD Bounce had its own Background Color before the shared one.
-        if self.kind == "dvd" and "background_mode" not in saved and "dvd_bg_color" in saved:
-            color = decode_setting(saved["dvd_bg_color"], self.background_color)
-            if color is not None:
-                self.background_mode = "custom"
-                self.background_color = color
-
     def on_decay_changed(self, scale):
 
         self.decay = scale.get_value()
@@ -1248,15 +1156,6 @@ class AuxVisualizerWindow(
         if self.kind == "oscilloscope":
             self.scope_left.extend(left)
             self.scope_right.extend(right)
-
-        # Utah Teapot's beats: once per chunk, picked up by its tick.
-        if self.kind == "teapot":
-            self.teapot_hear(left, right)
-
-        # DVD Bounce moves only on its own timer (dvd_tick), which
-        # redraws it: a redraw per audio chunk on top showed nothing new.
-        if self.kind in ("dvd", "boing", "teapot"):
-            return
 
         if self.frame_rate_cap:
             now = time.monotonic()
@@ -1419,10 +1318,6 @@ class AuxVisualizerWindow(
 
             saved["color"] = self.color
             self.color = blended(self.color)
-            saved["dvd_color"] = self.dvd_color
-            self.dvd_color = blended(self.dvd_color)
-            saved["teapot_color"] = self.teapot_color
-            self.teapot_color = blended(self.teapot_color)
             signatures.append(("solid", round(self.color_sync, 3), MAIN_PALETTE_VERSION[0]))
 
         signature = tuple(signatures)
@@ -1463,12 +1358,6 @@ class AuxVisualizerWindow(
         elif self.kind == "spectrogram":
             self.update_spectrogram_columns()
             self.render_with_optional_mirror(cr, width, height, self.render_spectrogram)
-        elif self.kind == "dvd":
-            self.draw_dvd_bounce(cr, width, height)
-        elif self.kind == "boing":
-            self.draw_boing(cr, width, height)
-        elif self.kind == "teapot":
-            self.draw_teapot(cr, width, height)
         elif self.kind == "oscilloscope":
             self.draw_oscilloscope(cr, width, height)
         elif self.kind == "vectorscope":
@@ -1599,20 +1488,12 @@ class AuxVisualizerWindow(
             GLib.source_remove(self.hide_timer)
             self.hide_timer = None
 
-        if self.dvd_timer:
-            GLib.source_remove(self.dvd_timer)
-            self.dvd_timer = None
-        self.stop_boing_timer()
-        self.stop_teapot_timer()
 
         # Release heavy Cairo surfaces and caches immediately.
         self.vector_surface = None
         self.spectrogram_image = None
         self.spectrogram_image_key = None
         self.waterfall_surface = None
-        self._icon_cache_key = None
-        self._icon_pixbuf = None
-        self._dvd_logo_cache.clear()
 
         # Detach gesture controllers from child widgets so their
         # callbacks (bound to this window) are released before teardown.

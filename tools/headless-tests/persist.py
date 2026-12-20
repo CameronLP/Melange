@@ -64,12 +64,10 @@ def run(win):
             check(f"{kind}: all settings round-trip", not diff, str(diff[:4]))
             w.close(); pump(10)
         # 3. corrupted / wrong-typed file -> defaults, no crash
-        open(f"{OUT}/config/melange/mini_visualizers.json", "w").write('{"vu": {"color": 5, "vu_segments": "lots", "window_size": "big", "vu_style": 3}, "dvd": {"icon_name": "nonexistent"}}')
+        open(f"{OUT}/config/melange/mini_visualizers.json", "w").write('{"vu": {"color": 5, "vu_segments": "lots", "window_size": "big", "vu_style": 3}}')
         w = A.AuxVisualizerWindow(win, "vu"); w.present(); pump(10)
         check("wrong types ignored", w.vu_segments == 15 and w.vu_style == "led" and w.get_default_size() == (360, 220), f"{w.vu_segments} {w.vu_style} {w.get_default_size()}")
         w.close(); pump(5)
-        w = A.AuxVisualizerWindow(win, "dvd"); w.present(); pump(10)
-        check("unknown DVD icon ignored", w.icon_name == A.DVD_ICON_CHOICES[0][0]); w.close(); pump(5)
         open(f"{OUT}/config/melange/mini_visualizers.json", "w").write("not json{")
         w = A.AuxVisualizerWindow(win, "peak"); w.present(); pump(10)
         check("garbage file -> defaults", w.peak_hold_seconds == 1.5); w.close(); pump(10)

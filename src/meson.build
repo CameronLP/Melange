@@ -86,10 +86,6 @@ kinds_sources = [
   'kinds/spectrogram.py',
   'kinds/waterfall.py',
   'kinds/view3d.py',
-  'kinds/dvd.py',
-  'kinds/boing.py',
-  'kinds/teapot.py',
-  'kinds/teapot_data.py',
 ]
 
 install_data(kinds_sources, install_dir: moduledir / 'kinds')

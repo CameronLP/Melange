@@ -9,7 +9,6 @@
 #   expens    ms per draw frame that appends a new column/row (the
 #             steady-state cost for spectrogram/waterfall, and
 #             any 3D kind while the camera rotates)
-#   tick      ms per dvd_tick() + draw (its own timer)
 #
 # Plus a cProfile top-15 for the heaviest kinds, and a shared-FFT
 # reference number (what window.py pays once per chunk).
@@ -36,11 +35,10 @@ DEFAULT_SIZES = {
     "vu": (360, 220), "xy": (400, 400), "oscilloscope": (360, 220),
     "vectorscope": (400, 400), "spectrum": (360, 220), "spectrogram": (360, 220),
     "waterfall": (520, 360), "peak": (360, 220),
-    "dvd": (480, 320),
 }
 SPECTRAL = ("spectrum", "spectrogram", "waterfall")
 KINDS = ["vu", "peak", "oscilloscope", "xy", "vectorscope", "spectrum",
-         "spectrogram", "waterfall", "dvd"]
+         "spectrogram", "waterfall"]
 
 CHUNK = 1024  # stereo frames per push_audio call
 
@@ -117,18 +115,6 @@ def bench_push(aw, calls=200):
     t0 = time.perf_counter()
     for l, r, mono in chunks:
         aw.push_audio(l, r, None, mono)
-    return (time.perf_counter() - t0) / calls * 1000
-
-def bench_tick(aw, w, h, calls):
-    # tick + draw, as the per-timer-frame cost the app actually pays
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-    cr = cairo.Context(surf)
-    tick = aw.dvd_tick
-    for _ in range(10):
-        tick(); aw.on_draw(aw.drawing_area, cr, w, h)
-    t0 = time.perf_counter()
-    for _ in range(calls):
-        tick(); aw.on_draw(aw.drawing_area, cr, w, h)
     return (time.perf_counter() - t0) / calls * 1000
 
 def bench_match(aw, w, h, groups=12, per_group=15, prep=None):
@@ -222,8 +208,6 @@ def run():
     for kind in KINDS:
         w, h = DEFAULT_SIZES[kind]
         aw = A.AuxVisualizerWindow(win, kind)
-        if kind == "dvd":
-            aw.present()
         feed(aw, 6)
         r = {"kind": kind}
         r["push"] = bench_push(aw)
@@ -246,15 +230,6 @@ def run():
             aw = A.AuxVisualizerWindow(win, kind)
             feed(aw, 6)
 
-        if kind == "dvd":
-            # window needs a real allocation for the tick to run
-            for _ in range(40):
-                GLib.main_context_default().iteration(False)
-            if aw.drawing_area.get_width() > 0:
-                t = bench_tick(aw, w, h, 100)
-                print(f"PERF kind={kind:<12} tick+draw={t:.2f}ms", flush=True)
-            else:
-                print(f"PERF kind={kind:<12} tick SKIPPED (no allocation)", flush=True)
         aw.close(); del aw
 
     # Match (color_sync=1) steady state: main palette updating 2x/s

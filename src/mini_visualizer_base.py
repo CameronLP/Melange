@@ -55,7 +55,7 @@ from melange.kind_settings import SAVED_SETTINGS
 
 # Starting camera (azimuth, elevation in degrees) of the 3D kinds -
 # Reset View / double-click / Home go back to these.
-VIEW_DEFAULTS = {"waterfall": (35, 55), "teapot": (-25, 20)}
+VIEW_DEFAULTS = {"waterfall": (35, 55)}
 
 
 VIEW_KINDS = tuple(VIEW_DEFAULTS)
@@ -164,9 +164,6 @@ AUX_WINDOW_TITLES = {
     "spectrogram": "Spectrogram",
     "waterfall": "3D Waterfall",
     "peak": "Peak Meter",
-    "dvd": "DVD Bounce",
-    "boing": "Boing Ball",
-    "teapot": "Utah Teapot",
 }
 
 
@@ -761,12 +758,6 @@ class MiniVisualizerWindow(Adw.ApplicationWindow):
         while child is not None:
             yield from self.iter_widgets(child)
             child = child.get_next_sibling()
-
-    def tick_interval_ms(self):
-
-        fps = self.frame_rate_cap or 60
-
-        return max(16, int(1000 / fps))
 
     def open_settings_dialog(self):
 

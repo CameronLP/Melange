@@ -152,10 +152,6 @@ SETTINGS_CASES = {
         dict(peak_scale="linear", case="linear"),
         dict(color_style="gradient", line_gradient="rainbow", case="rainbow"),
     ],
-    "dvd": [
-        {},
-        dict(dvd_beats_enabled=True, case="beats"),
-    ],
 }
 
 app.connect_after("activate", lambda a: GLib.timeout_add(300, run, a.get_active_window()))
