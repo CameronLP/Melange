@@ -93,28 +93,36 @@ def run(win):
         # up again.
         aw.left = aw.right = quiet; aw.teapot_level = 0.0
         aw.teapot_lid = aw.teapot_lid_velocity = 0.0
+        from melange.kinds import teapot as T
         aw.teapot_beat_pending = True; aw.teapot_tick(); ticks = 1
-        while (aw.teapot_lid > 0 or aw.teapot_lid_velocity > 0) and ticks < 200:
+        on_beat = aw.teapot_lid
+        check("the lid is at its highest on the beat itself (not a rise later)",
+              abs(on_beat - T.TEAPOT_LID_HEIGHT) < 1e-9, f"lid {on_beat:.2f} on the beat's frame")
+        while aw.teapot_lid > 0 and ticks < 200:
             aw.teapot_tick(); ticks += 1
         airtime = ticks * aw.tick_interval_ms() / 1000
         check("the lid drops back fast", airtime <= 0.25, f"in the air {airtime:.2f} s")
         aw.teapot_beat_pending = True; aw.teapot_tick()
-        while aw.teapot_lid_velocity > 0: aw.teapot_tick()
-        aw.teapot_tick(); falling = aw.teapot_lid_velocity
+        for _ in range(4): aw.teapot_tick()
+        falling = aw.teapot_lid
         aw.teapot_beat_pending = True; aw.teapot_tick()
-        check("a beat while the lid is falling throws it up again", falling < 0 < aw.teapot_lid_velocity)
+        check("a beat while the lid is falling puts it straight back up",
+              falling < T.TEAPOT_LID_HEIGHT and abs(aw.teapot_lid - T.TEAPOT_LID_HEIGHT) < 1e-9, f"{falling:.2f} -> {aw.teapot_lid:.2f}")
         for _ in range(60): aw.teapot_tick()
         # Steam: a beat's chuff - bigger and faster than the steady
         # puffs, and never cut short by them.
-        from melange.kinds import teapot as T
         aw.teapot_steam = True; aw.teapot_puffs.clear()
-        aw.teapot_puffs.extend([[0, 0, 0, 0.2, 0, 0.5, 0.5, 10.0, 1.0, 0.55, 0.97] for _ in range(T.TEAPOT_STEAM_STEADY_MAX)])
+        aw.teapot_puffs.extend([[0, 0, 0, 0.2, 0, 0.5, 0.5, 10.0, 1.0, 0.55, 0.97, True] for _ in range(T.TEAPOT_STEAM_STEADY_MAX)])
         aw.teapot_beat_pending = True; aw.teapot_tick()
         chuffs = [p for p in aw.teapot_puffs if p[8] > 1.5]
         speed = min(math.hypot(p[3], p[4]) for p in chuffs) if chuffs else 0
         check("a beat lets out a chuff, even with the steady steam at its limit",
               len(chuffs) >= T.TEAPOT_CHUFF_PUFFS - 1 and speed > 0.6, f"{len(chuffs)} chuff puffs, slowest {speed:.2f}")
         check("the steady steam thins just after a chuff", aw.teapot_chuff_hush > 0.5)
+        aw.teapot_projection(300, 240)
+        first = [alpha for depth, x, y, radius, alpha in aw.teapot_steam_view(lambda x, y, z: (x, y), 240)]
+        check("a chuff is at full strength on its first frame (no fade-in)",
+              max(first) > 0.7, f"brightest puff alpha {max(first):.2f}")
         aw.teapot_puffs.clear()
         # Reactions: a loud stretch with beats, then each one off.
         def loud_stretch():
@@ -163,8 +171,10 @@ def run(win):
         check("Match Main Visualizer: redraws when the main color changes, even standing still", aw.frames_drawn > frames, f"{aw.frames_drawn - frames} frames")
         own = (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue)
         r, g, b = teapot_rgb()
+        aw.color_sync = 0.0; r0, g0, b0 = teapot_rgb(); aw.color_sync = 1.0
         check("Match Main Visualizer: drawn in the main color, own color kept",
-              r > b + 40 and own == (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue), f"body RGB {r},{g},{b}")
+              (r - b) > (r0 - b0) + 40 and own == (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue),
+              f"teapot RGB {r},{g},{b} matched vs {r0},{g0},{b0} own")
         attrs = [s.attr for group in KIND_REGISTRY["teapot"]() for s in group.all_settings()]
         check("Match Main Visualizer row in its settings", "color_sync" in attrs)
         aw.color_sync = 0.0; aw.teapot_style = "smooth"
