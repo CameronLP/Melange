@@ -55,7 +55,7 @@ from melange.kind_settings import SAVED_SETTINGS
 
 # Starting camera (azimuth, elevation in degrees) of the 3D kinds -
 # Reset View / double-click / Home go back to these.
-VIEW_DEFAULTS = {"waterfall": (35, 55)}
+VIEW_DEFAULTS = {"waterfall": (35, 55), "teapot": (-25, 20)}
 
 
 VIEW_KINDS = tuple(VIEW_DEFAULTS)
@@ -166,6 +166,7 @@ AUX_WINDOW_TITLES = {
     "peak": "Peak Meter",
     "dvd": "DVD Bounce",
     "boing": "Boing Ball",
+    "teapot": "Utah Teapot",
 }
 
 

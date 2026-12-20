@@ -446,6 +446,71 @@ def boing_settings() -> list:
     ]
 
 
+def teapot_settings() -> list:
+    return [
+        Group("Teapot", [
+            Choice(
+                attr="teapot_style",
+                title="Style",
+                options=[("smooth", "Smooth"), ("flat", "Flat"), ("wireframe", "Wireframe")],
+            ),
+            Color(attr="teapot_color", title="Color"),
+            Toggle(
+                attr="teapot_glossy",
+                title="Glossy",
+                visible_when=lambda w: w.teapot_style != "wireframe",
+                depends_on="teapot_style",
+            ),
+            Scale(
+                attr="teapot_detail",
+                title="Detail",
+                subtitle="Pieces per patch side. Lower is lighter on the CPU",
+                min=3,
+                max=10,
+                step=1,
+            ),
+            Scale(
+                attr="teapot_zoom",
+                title="Zoom",
+                min=0.4,
+                max=3.0,
+                step=0.05,
+                format_fn=format_times,
+            ),
+        ]),
+        Group("Motion", [
+            Scale(
+                attr="teapot_spin_speed",
+                title="Spin",
+                min=0,
+                max=120,
+                step=1,
+                format_fn=format_dps,
+            ),
+            Scale(
+                attr="teapot_reactivity",
+                title="Audio Reactivity",
+                min=0.0,
+                max=2.5,
+                step=0.05,
+                format_fn=format_times,
+            ),
+            Toggle(attr="teapot_lid_hop", title="Lid Hops on the Beat"),
+            Scale(
+                attr="teapot_beat_sensitivity",
+                title="Beat Sensitivity",
+                min=1.05,
+                max=2.5,
+                step=0.05,
+                visible_when=lambda w: w.teapot_lid_hop,
+                depends_on="teapot_lid_hop",
+            ),
+        ]),
+        background_group(),
+        window_group(),
+    ]
+
+
 def oscilloscope_settings() -> list:
     return [
         Group("Display", [
@@ -837,6 +902,7 @@ def waterfall_settings() -> list:
 KIND_REGISTRY = {
     "dvd": dvd_settings,
     "boing": boing_settings,
+    "teapot": teapot_settings,
     "oscilloscope": oscilloscope_settings,
     "xy": xy_scope_settings,
     "vectorscope": vectorscope_settings,
@@ -853,6 +919,7 @@ KIND_REGISTRY = {
 HIDDEN_ATTRS = [
     # 3D camera state, changed by drag/scroll/reset-view, not a settings row.
     "waterfall_azimuth", "waterfall_elevation", "waterfall_pan_x", "waterfall_pan_y",
+    "teapot_azimuth", "teapot_elevation", "teapot_pan_x", "teapot_pan_y",
     # Window-level state without a descriptor row.
     "compact_mode",
     "view_hint_shown",

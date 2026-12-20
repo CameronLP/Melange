@@ -328,7 +328,7 @@
         (under 260 px) now keep only Settings and Close in the header
         (92 px). tools/headless-tests/narrow.py checks every width from
         100 to 300 px (main overflowed at all of them up to ~200 px).
-- [ ] New mini visualizers: Amiga Boing ball and the Utah teapot.
+- [x] New mini visualizers: Amiga Boing ball and the Utah teapot.
       - 2026-12-20: Boing Ball done (src/kinds/boing.py; Cairo, on its
         own timer like DVD Bounce): a checkered ball bouncing in front
         of a grid, spinning as it rolls; music raises the bounce and
@@ -339,9 +339,21 @@
         gloss highlight), Realistic Bounce (gravity parabola instead
         of |sin|; same height and period, so the difference is
         subtle) and Squash on Impact.
-- [ ] persist.py fails one check on main: Waterfall's hidden
+      - 2026-12-20: Utah Teapot done (src/kinds/teapot.py, data in
+        kinds/teapot_data.py from freeglut). Cairo, on its own timer:
+        Newell's 32 patches tessellated once, back faces culled,
+        painter-sorted. Styles Smooth (Gouraud, one cairo mesh
+        pattern), Flat, Wireframe; Glossy; Detail. A view kind like
+        3D Waterfall (drag/zoom/pan/Reset View). Music spins it
+        faster, the lid hops on beats. tools/headless-tests/teapot.py.
+        Both new kinds done.
+- [x] persist.py fails one check on main: Waterfall's hidden
       `view_hint_shown` doesn't round-trip ("all settings round-trip").
       Found 2026-12-20 while adding Boing Ball; not investigated.
+      - 2026-12-20: the test's fault. It flips every bool, saving
+        view_hint_shown=False; reopening a view kind then shows the
+        one-time hint and sets it True, as intended. The check now
+        skips that attribute.
 - [x] Pipes colors should have a Main Visualizer option. Today the
       Match Main Visualizer slider blends the four band colors toward
       the main visualizer's palette (apply_effective_colors); a direct

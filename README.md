@@ -62,9 +62,9 @@ that react to the same audio.
   visualizer's colours.
 - **Mirror windows.** Extra windows showing the same visualizer, for a second
   screen. They keep playing while the main window is minimized or covered.
-- **Mini visualizers.** Ten kinds, each in its own small window: VU Meter,
+- **Mini visualizers.** Eleven kinds, each in its own small window: VU Meter,
   Peak Meter, Spectrum, Spectrogram, Oscilloscope, X-Y Scope, Vector Scope,
-  3D Waterfall, DVD Bounce and Boing Ball.
+  3D Waterfall, DVD Bounce, Boing Ball and Utah Teapot.
   - Thirteen colour palettes, or colours matched to the main visualizer.
   - Backgrounds that follow the system theme or the main visualizer, or are
     light, dark, transparent or a colour of your own. The Visualizers sidebar
@@ -324,10 +324,15 @@ docs/                          Screenshots and notes
   with [The GIMP](https://www.gimp.org/). It is used here per its usual
   permission terms (free to use and modify with credit to Larry Ewing and
   The GIMP).
+- The Utah Teapot mini visualizer draws Martin Newell's 1975 teapot,
+  using the Bezier patch data from
+  [freeglut](https://github.com/freeglut/freeglut)'s `fg_teapot_data.h`
+  (MIT/X11 license; its notice is kept in `src/kinds/teapot_data.py`).
 
 ## License
 
 The code in this repository is licensed under the GNU General Public License
 v3.0 or later (see [COPYING](COPYING)). libprojectM, the presets and the
 textures, which are downloaded at build time, are not covered by this license
-and keep their own licenses.
+and keep their own licenses. The teapot data in `src/kinds/teapot_data.py`
+keeps freeglut's MIT/X11 notice.

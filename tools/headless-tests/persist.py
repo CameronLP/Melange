@@ -56,7 +56,11 @@ def run(win):
                 elif isinstance(v, float): setattr(w, n, v * 0.9 + 0.01)
             snap = snapshot(w); w.close(); pump(10)
             w = A.AuxVisualizerWindow(win, kind); w.present(); pump(10)
-            diff = [n for n in A.SAVED_SETTINGS if A.encode_setting(getattr(w, n)) != snap[n]]
+            # view_hint_shown is flipped to False above, so reopening a
+            # view kind shows the one-time hint and sets it True again:
+            # working as intended, not a round-trip failure.
+            diff = [n for n in A.SAVED_SETTINGS
+                    if n != "view_hint_shown" and A.encode_setting(getattr(w, n)) != snap[n]]
             check(f"{kind}: all settings round-trip", not diff, str(diff[:4]))
             w.close(); pump(10)
         # 3. corrupted / wrong-typed file -> defaults, no crash
