@@ -459,6 +459,24 @@ class SharedSpectrum:
         return self._magnitudes
 
 
+# Below this width a mini visualizer's header bar keeps only Settings
+# and Close: with the fullscreen button and every window button it needs
+# about 250 px (the title is already gone below 280).
+NARROW_HEADER_WIDTH = 260
+
+
+def close_only_layout():
+    """The system's window-button layout with only Close left, on the
+    side the system puts it ("appmenu:minimize,maximize,close" ->
+    ":close", "close,minimize:" -> "close:")."""
+
+    layout = Gtk.Settings.get_default().get_property("gtk-decoration-layout") or ":close"
+    left, _, right = layout.partition(":")
+    if "close" in left.split(","):
+        return "close:"
+    return ":close"
+
+
 class AuxVisualizerWindow(MiniVisualizerWindow):
 
 
@@ -777,9 +795,17 @@ class AuxVisualizerWindow(MiniVisualizerWindow):
         narrow.add_setter(self.header, "show-title", False)
         self.add_breakpoint(narrow)
 
-        very_narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 150px"))
+        # Then the fullscreen button (F11 still works) and every window
+        # button but Close (Settings and Close are on the right-click
+        # menu too). The header can't be narrower than its buttons, and
+        # the visualizer under it was laid out at the header's width:
+        # a 125 px VU meter was drawn 166 px wide, its right side cut
+        # off (both Needle dials, the right LED meter, the Close
+        # button). Settings + Close fit in 92 px, under AUX_MIN_WIDTH.
+        very_narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {NARROW_HEADER_WIDTH}px"))
         very_narrow.add_setter(self.header, "show-title", False)
         very_narrow.add_setter(self.fullscreen_button, "visible", False)
+        very_narrow.add_setter(self.header, "decoration-layout", close_only_layout())
         self.add_breakpoint(very_narrow)
 
         # Drag-to-move from anywhere in the content - scoped to just
