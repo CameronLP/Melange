@@ -163,6 +163,17 @@ AUX_WINDOW_TITLES = {
     "spectrum": "Spectrum",
     "spectrogram": "Spectrogram",
     "waterfall": "3D Waterfall",
+    "radial": "Radial Spectrum",
+    "chroma": "Chromagram",
+    "loudness": "Loudness History",
+    "speaker": "Speaker",
+    "stereo": "Stereo Field",
+    "rings": "Frequency Rings",
+    "trails": "Lissajous Trails",
+    "tunnel": "Tunnel",
+    "dynamics": "Dynamics Meter",
+    "tuner": "Tuner",
+    "fountain": "Particle Fountain",
     "peak": "Peak Meter",
 }
 

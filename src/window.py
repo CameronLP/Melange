@@ -83,6 +83,17 @@ AUX_WINDOW_ACTIONS = {
     "spectrum": "show-spectrum",
     "spectrogram": "show-spectrogram",
     "waterfall": "show-waterfall",
+    "radial": "show-radial-spectrum",
+    "chroma": "show-chromagram",
+    "loudness": "show-loudness-history",
+    "speaker": "show-speaker",
+    "stereo": "show-stereo-field",
+    "rings": "show-frequency-rings",
+    "trails": "show-lissajous-trails",
+    "tunnel": "show-tunnel",
+    "dynamics": "show-dynamics-meter",
+    "tuner": "show-tuner",
+    "fountain": "show-particle-fountain",
 }
 
 Gst.init(None)
@@ -5137,16 +5148,29 @@ class MelangeWindow(Adw.ApplicationWindow):
         ("Meters", (
             ("VU Meter", "show-vu-meter"),
             ("Peak Meter", "show-peak-meter"),
+            ("Loudness History", "show-loudness-history"),
+            ("Dynamics Meter", "show-dynamics-meter"),
+            ("Tuner", "show-tuner"),
         )),
         ("Scopes", (
             ("X-Y Scope", "show-xy-scope"),
             ("Oscilloscope", "show-oscilloscope"),
             ("Vector Scope", "show-vectorscope"),
+            ("Lissajous Trails", "show-lissajous-trails"),
+            ("Stereo Field", "show-stereo-field"),
         )),
         ("Spectrum", (
             ("Spectrum", "show-spectrum"),
             ("Spectrogram", "show-spectrogram"),
             ("3D Waterfall", "show-waterfall"),
+            ("Radial Spectrum", "show-radial-spectrum"),
+            ("Frequency Rings", "show-frequency-rings"),
+            ("Chromagram", "show-chromagram"),
+        )),
+        ("Animated", (
+            ("Speaker", "show-speaker"),
+            ("Tunnel", "show-tunnel"),
+            ("Particle Fountain", "show-particle-fountain"),
         )),
     )
 

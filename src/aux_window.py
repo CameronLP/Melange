@@ -107,6 +107,8 @@ from melange.aux_common import (  # noqa: F401 - shared constants and helpers
     rainbow_run_level,
     SPECTRAL_AUX_KINDS,
     MONO_ONLY_AUX_KINDS,
+    ANIMATED_AUX_KINDS,
+    NEW_AUX_KINDS,
     _HANN_WINDOW,
     rms,
     _FFT_TABLES,
@@ -134,6 +136,18 @@ from melange.kinds.vectorscope import VectorScopeMixin
 from melange.kinds.spectrum import SpectrumMixin
 from melange.kinds.spectrogram import SpectrogramMixin
 from melange.kinds.waterfall import WaterfallMixin
+from melange.kinds.animated import AnimationMixin
+from melange.kinds.radial import RadialMixin
+from melange.kinds.chroma import ChromaMixin
+from melange.kinds.loudness import LoudnessMixin
+from melange.kinds.speaker import SpeakerMixin
+from melange.kinds.stereo import StereoMixin
+from melange.kinds.rings import RingsMixin
+from melange.kinds.trails import TrailsMixin
+from melange.kinds.tunnel import TunnelMixin
+from melange.kinds.dynamics import DynamicsMixin
+from melange.kinds.tuner import TunerMixin
+from melange.kinds.fountain import FountainMixin
 
 
 class AuxVisualizerWindow(
@@ -148,6 +162,18 @@ class AuxVisualizerWindow(
     SpectrumMixin,
     SpectrogramMixin,
     WaterfallMixin,
+    RadialMixin,
+    ChromaMixin,
+    LoudnessMixin,
+    SpeakerMixin,
+    StereoMixin,
+    RingsMixin,
+    TrailsMixin,
+    TunnelMixin,
+    DynamicsMixin,
+    TunerMixin,
+    FountainMixin,
+    AnimationMixin,
     MiniVisualizerWindow,
 ):
 
@@ -167,7 +193,17 @@ class AuxVisualizerWindow(
         # default size of the other, mostly-fixed-layout aux windows.
         if kind == "waterfall":
             self.set_default_size(520, 360)
-        elif kind in ("xy", "vectorscope"):
+        elif kind in ("tunnel", "fountain", "radial", "rings"):
+            self.set_default_size(400, 360)
+        elif kind == "speaker":
+            self.set_default_size(380, 300)
+        elif kind in ("loudness", "dynamics"):
+            self.set_default_size(440, 220)
+        elif kind == "chroma":
+            self.set_default_size(420, 200)
+        elif kind in ("stereo", "tuner"):
+            self.set_default_size(360, 300)
+        elif kind in ("xy", "vectorscope", "trails"):
             self.set_default_size(400, 400)
         else:
             self.set_default_size(360, 220)
@@ -363,6 +399,20 @@ class AuxVisualizerWindow(
         self.vu_red_zone = 0.9
 
         self._projection_trig = (None, None, 1.0, 0.0, 1.0, 0.0)
+
+        # The kinds in kinds/animated.py's list (see its docstring).
+        self.init_animation_state()
+        self.init_radial_state()
+        self.init_chroma_state()
+        self.init_loudness_state()
+        self.init_speaker_state()
+        self.init_stereo_state()
+        self.init_rings_state()
+        self.init_trails_state()
+        self.init_tunnel_state()
+        self.init_dynamics_state()
+        self.init_tuner_state()
+        self.init_fountain_state()
 
         self.toolbar_view.add_top_bar(self.header)
 
@@ -678,6 +728,7 @@ class AuxVisualizerWindow(
         self.header.add_controller(header_motion)
 
         self.connect("close-request", self.on_close_request)
+        self.start_animation()
 
 
 
@@ -796,8 +847,10 @@ class AuxVisualizerWindow(
 
     def frame_rate_changed(self):
 
-        # Nothing to restart: push_audio reads frame_rate_cap per chunk.
-        pass
+        # push_audio reads frame_rate_cap per chunk; the animated
+        # kinds' timer runs at it.
+        if self.anim_timer:
+            self.start_animation()
 
     def background_changed(self):
 
@@ -864,7 +917,8 @@ class AuxVisualizerWindow(
         self.spectrogram_columns.clear()
         self.waterfall_rows.clear()
         self.vector_surface = None
-        
+        self.reset_kind_runtime()
+
         self.reset_to_current_controls()
         self.background_changed()
         self.frame_rate_changed()
@@ -1157,6 +1211,14 @@ class AuxVisualizerWindow(
             self.scope_left.extend(left)
             self.scope_right.extend(right)
 
+        # Per-chunk readings (loudness, dynamics, the long FFT buffer),
+        # ahead of the frame-rate cap so a low Frame Rate loses none.
+        self.hear_audio(left, right, mono)
+
+        # Animated kinds draw on their own timer (kinds/animated.py).
+        if self.kind in ANIMATED_AUX_KINDS:
+            return
+
         if self.frame_rate_cap:
             now = time.monotonic()
             if now - self.last_draw_queued < 1.0 / self.frame_rate_cap:
@@ -1364,6 +1426,8 @@ class AuxVisualizerWindow(
             self.draw_vector_scope(cr, width, height)
         elif self.kind == "waterfall":
             self.draw_waterfall(cr, width, height)
+        elif self.kind in NEW_AUX_KINDS:
+            getattr(self, f"draw_{self.kind}")(cr, width, height)
         else:
             self.draw_xy_scope(cr, width, height)
 
@@ -1488,8 +1552,12 @@ class AuxVisualizerWindow(
             GLib.source_remove(self.hide_timer)
             self.hide_timer = None
 
+        self.stop_animation()
 
         # Release heavy Cairo surfaces and caches immediately.
+        self.trails_surface = None
+        self.fountain_particles = []
+        self.tunnel_slices.clear()
         self.vector_surface = None
         self.spectrogram_image = None
         self.spectrogram_image_key = None

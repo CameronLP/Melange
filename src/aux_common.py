@@ -187,12 +187,28 @@ def rainbow_run_level(key):
 # window.py's forward_audio_to_aux_windows - the shared mono mix/FFT is
 # only maintained while at least one of these is open with neutral
 # gain).
-SPECTRAL_AUX_KINDS = ("spectrum", "spectrogram", "waterfall")
+SPECTRAL_AUX_KINDS = (
+    "spectrum", "spectrogram", "waterfall",
+    "radial", "chroma", "rings", "tunnel", "speaker", "fountain", "tuner",
+)
 
 # Spectral kinds that read only the mono mix, never the per-channel
 # samples (self.left / self.right): with only these open, the forwarder
 # skips building the left/right lists.
-MONO_ONLY_AUX_KINDS = ("spectrum", "spectrogram", "waterfall")
+MONO_ONLY_AUX_KINDS = SPECTRAL_AUX_KINDS
+
+# The kinds added after the Fun group went (kinds/animated.py has the
+# hooks they share); each draws with draw_<kind>.
+NEW_AUX_KINDS = (
+    "radial", "chroma", "loudness", "speaker", "stereo", "rings",
+    "trails", "tunnel", "dynamics", "tuner", "fountain",
+)
+
+# Kinds that move between audio chunks (a spring, flying rings,
+# particles): drawn on their own timer at the Frame Rate rather than
+# per chunk, which on some outputs is only ~23 a second. See
+# kinds/animated.py.
+ANIMATED_AUX_KINDS = ("speaker", "tunnel", "fountain")
 
 # Precomputed once - a plain Hann window, tapering the analysis
 # buffer's edges to reduce spectral leakage (energy smearing into
@@ -360,6 +376,74 @@ def spectrum_magnitudes(buffer):
     pairs = freq_data[:FFT_SIZE]
 
     return list(map(math.hypot, pairs[0::2], pairs[1::2]))
+
+
+# Other FFT lengths (the Tuner's 8192), one libgstfft handle each.
+_GST_FFT_SIZED = {}
+
+
+def fft_magnitudes(samples):
+    """Hann-windowed magnitudes of bins 0..n/2-1 for any power-of-two
+    length n; spectrum_magnitudes is the FFT_SIZE case."""
+
+    n = len(samples)
+    if n == FFT_SIZE:
+        return spectrum_magnitudes(samples)
+
+    fft = _gst_fft()
+    if not fft:
+        hann = [0.5 - 0.5 * math.cos(2 * math.pi * i / (n - 1)) for i in range(n)]
+        return real_fft_magnitudes([s * w for s, w in zip(samples, hann)])
+
+    sized = _GST_FFT_SIZED.get(n)
+    if sized is None:
+        lib = ctypes.CDLL("libgstfft-1.0.so.0")
+        # A new CDLL object: its functions need their types again (an
+        # untyped return would cut the 64-bit handle to an int).
+        lib.gst_fft_f32_new.restype = ctypes.c_void_p
+        lib.gst_fft_f32_new.argtypes = [ctypes.c_int, ctypes.c_bool]
+        handle = lib.gst_fft_f32_new(n, False)
+        if not handle:
+            return real_fft_magnitudes(
+                [s * (0.5 - 0.5 * math.cos(2 * math.pi * i / (n - 1))) for i, s in enumerate(samples)]
+            )
+        sized = _GST_FFT_SIZED[n] = (
+            handle, (ctypes.c_float * n)(), (ctypes.c_float * (n + 2))()
+        )
+
+    run, window = fft[0], fft[1]
+    handle, time_data, freq_data = sized
+    data = array("f", samples)
+    ctypes.memmove(time_data, data.buffer_info()[0], n * 4)
+    window(handle, time_data, GST_FFT_WINDOW_HANN)
+    run(handle, time_data, freq_data)
+    pairs = freq_data[:n]
+
+    return list(map(math.hypot, pairs[0::2], pairs[1::2]))
+
+
+def band_level(magnitudes, f_lo, f_hi, fft_size=FFT_SIZE):
+    """0..1 level of the loudest bin between f_lo and f_hi, on the same
+    scale as the Spectrum's bars (a full-scale sine reads ~1)."""
+
+    bin_hz = SAMPLE_RATE / fft_size
+    lo = max(0, int(f_lo / bin_hz))
+    hi = min(len(magnitudes), max(lo + 1, int(math.ceil(f_hi / bin_hz))))
+    if lo >= hi:
+        return 0.0
+    peak = max(magnitudes[lo:hi])
+    return math.sqrt(min(peak / (fft_size / 4), 1.0))
+
+
+def log_bands(f_min, f_max, count):
+    """`count` log-spaced (f_lo, f_hi) bands covering f_min..f_max."""
+
+    f_max = max(f_max, f_min * 2)
+    ratio = f_max / f_min
+    return [
+        (f_min * ratio ** (i / count), f_min * ratio ** ((i + 1) / count))
+        for i in range(count)
+    ]
 
 
 class SharedSpectrum:
