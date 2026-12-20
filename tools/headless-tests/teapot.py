@@ -44,6 +44,15 @@ def run(win):
     check("is a view kind (drag, zoom, Reset View)", "teapot" in VIEW_KINDS)
     win.lookup_action(W.AUX_WINDOW_ACTIONS["teapot"]).change_state(GLib.Variant("b", True))
     aw = win.aux_windows["teapot"]
+    def teapot_rgb():
+        """The teapot's average color: every pixel that isn't background
+        (the spout or a shaded side can be anywhere as it turns)."""
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
+        aw.draw_with_colors(aw.drawing_area, cairo.Context(surf), 300, 240); surf.flush()
+        data = bytes(surf.get_data()); bg = data[:4]
+        px = [data[i:i + 3] for i in range(0, len(data), 4) if data[i:i + 4] != bg]
+        n = max(1, len(px))
+        return tuple(round(sum(p[c] for p in px) / n) for c in (2, 1, 0))
     check("opens as Utah Teapot with its timer running", aw.get_title() == "Utah Teapot" and aw.teapot_timer)
     start = (aw.teapot_spin, aw.frames_drawn)
     def turned():
@@ -80,6 +89,33 @@ def run(win):
         peak, _ = hop_peak()
         check("Lid Hops on the Beat off: the lid stays shut", peak == 0.0)
         aw.teapot_lid_hop = True
+        # Lid: back down fast, and a beat while it's falling throws it
+        # up again.
+        aw.left = aw.right = quiet; aw.teapot_level = 0.0
+        aw.teapot_lid = aw.teapot_lid_velocity = 0.0
+        aw.teapot_beat_pending = True; aw.teapot_tick(); ticks = 1
+        while (aw.teapot_lid > 0 or aw.teapot_lid_velocity > 0) and ticks < 200:
+            aw.teapot_tick(); ticks += 1
+        airtime = ticks * aw.tick_interval_ms() / 1000
+        check("the lid drops back fast", airtime <= 0.25, f"in the air {airtime:.2f} s")
+        aw.teapot_beat_pending = True; aw.teapot_tick()
+        while aw.teapot_lid_velocity > 0: aw.teapot_tick()
+        aw.teapot_tick(); falling = aw.teapot_lid_velocity
+        aw.teapot_beat_pending = True; aw.teapot_tick()
+        check("a beat while the lid is falling throws it up again", falling < 0 < aw.teapot_lid_velocity)
+        for _ in range(60): aw.teapot_tick()
+        # Steam: a beat's chuff - bigger and faster than the steady
+        # puffs, and never cut short by them.
+        from melange.kinds import teapot as T
+        aw.teapot_steam = True; aw.teapot_puffs.clear()
+        aw.teapot_puffs.extend([[0, 0, 0, 0.2, 0, 0.5, 0.5, 10.0, 1.0, 0.55, 0.97] for _ in range(T.TEAPOT_STEAM_STEADY_MAX)])
+        aw.teapot_beat_pending = True; aw.teapot_tick()
+        chuffs = [p for p in aw.teapot_puffs if p[8] > 1.5]
+        speed = min(math.hypot(p[3], p[4]) for p in chuffs) if chuffs else 0
+        check("a beat lets out a chuff, even with the steady steam at its limit",
+              len(chuffs) >= T.TEAPOT_CHUFF_PUFFS - 1 and speed > 0.6, f"{len(chuffs)} chuff puffs, slowest {speed:.2f}")
+        check("the steady steam thins just after a chuff", aw.teapot_chuff_hush > 0.5)
+        aw.teapot_puffs.clear()
         # Reactions: a loud stretch with beats, then each one off.
         def loud_stretch():
             aw.teapot_beats = BassOnsetDetector()
@@ -95,10 +131,7 @@ def run(win):
         check("a beat makes it pulse", on["pulse"] > 0.5, f"pulse {on['pulse']:.2f}")
         aw.teapot_style = "flat"
         def body_rgb():
-            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
-            aw.draw_with_colors(aw.drawing_area, cairo.Context(surf), 300, 240); surf.flush()
-            data = surf.get_data(); i = (130 * 300 + 150) * 4
-            return data[i + 2], data[i + 1], data[i]
+            return teapot_rgb()
         hot = body_rgb()
         check("glowing: drawn hotter (redder) than its own color", hot[0] > hot[2] + 60, f"body RGB {hot}")
         aw.teapot_steam = aw.teapot_glow = aw.teapot_wobble = aw.teapot_pulse = False
@@ -129,9 +162,7 @@ def run(win):
         from melange.kind_settings import KIND_REGISTRY
         check("Match Main Visualizer: redraws when the main color changes, even standing still", aw.frames_drawn > frames, f"{aw.frames_drawn - frames} frames")
         own = (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue)
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 240)
-        aw.draw_with_colors(aw.drawing_area, cairo.Context(surf), 300, 240); surf.flush()
-        data = surf.get_data(); i = (130 * 300 + 150) * 4; b, g, r = data[i], data[i + 1], data[i + 2]  # body, BGRA
+        r, g, b = teapot_rgb()
         check("Match Main Visualizer: drawn in the main color, own color kept",
               r > b + 40 and own == (aw.teapot_color.red, aw.teapot_color.green, aw.teapot_color.blue), f"body RGB {r},{g},{b}")
         attrs = [s.attr for group in KIND_REGISTRY["teapot"]() for s in group.all_settings()]

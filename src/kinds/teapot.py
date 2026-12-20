@@ -49,12 +49,26 @@ TEAPOT_PULSE = 0.09
 # Glow: heats toward this color as the music stays loud (about a
 # second to warm up, a few to cool down).
 TEAPOT_HOT = (1.0, 0.32, 0.08)
-# Steam: puffs per second at full heat, extra puffs per beat, and how
-# long one lasts (seconds).
+# Steam: puffs per second at full heat and how long one lasts
+# (seconds). Steady steam keeps below TEAPOT_STEAM_STEADY_MAX puffs so
+# a beat's chuff always has room up to TEAPOT_STEAM_MAX.
 TEAPOT_STEAM_RATE = 22.0
-TEAPOT_STEAM_BURST = 5
 TEAPOT_STEAM_LIFE = 1.6
-TEAPOT_STEAM_MAX = 60
+TEAPOT_STEAM_STEADY_MAX = 50
+TEAPOT_STEAM_MAX = 75
+# A beat's chuff: this many puffs (at Audio Reactivity 1x), shot out of
+# the spout fast and slowing down, bigger and brighter than the steady
+# steam, which thins for a moment after it.
+TEAPOT_CHUFF_PUFFS = 6
+TEAPOT_CHUFF_LIFE = 1.2
+
+# Lid: thrown up at this speed (teapot radii... per second, scaled by
+# TEAPOT_LID_HOP), slowed by TEAPOT_LID_RISE_GRAVITY, then dropped back
+# by the stronger TEAPOT_LID_FALL_GRAVITY: up and down in about 0.2 s,
+# ready for the next beat.
+TEAPOT_LID_SPEED = 7.5
+TEAPOT_LID_RISE_GRAVITY = 60.0
+TEAPOT_LID_FALL_GRAVITY = 150.0
 
 # Light from the upper left, toward the viewer, in view space.
 _LIGHT = (-0.5, 0.6, 0.65)
@@ -268,6 +282,7 @@ class TeapotMixin:
         self.teapot_pulse_level = 0.0
         self.teapot_puffs = []
         self.teapot_steam_due = 0.0
+        self.teapot_chuff_hush = 0.0
 
     # --- motion ---------------------------------------------------------
 
@@ -299,12 +314,13 @@ class TeapotMixin:
         reactivity = self.teapot_reactivity
         beat, self.teapot_beat_pending = self.teapot_beat_pending and reactivity > 0, False
 
-        # Lid: a beat throws it up; gravity brings it back down.
-        if beat and self.teapot_lid_hop and self.teapot_lid <= 0.0:
-            # Up and back down in about a third of a second.
-            self.teapot_lid_velocity = 6.0 * min(1.5, reactivity)
+        # Lid: a beat throws it up, even on its way back down; it drops
+        # back fast so it's ready for the next one.
+        if beat and self.teapot_lid_hop and (self.teapot_lid <= 0.0 or self.teapot_lid_velocity < 0.0):
+            self.teapot_lid_velocity = TEAPOT_LID_SPEED * min(1.5, reactivity)
         if self.teapot_lid > 0.0 or self.teapot_lid_velocity > 0.0:
-            self.teapot_lid_velocity -= 36.0 * dt
+            rising = self.teapot_lid_velocity > 0.0
+            self.teapot_lid_velocity -= (TEAPOT_LID_RISE_GRAVITY if rising else TEAPOT_LID_FALL_GRAVITY) * dt
             self.teapot_lid = max(0.0, self.teapot_lid + self.teapot_lid_velocity * dt)
             if self.teapot_lid == 0.0:
                 self.teapot_lid_velocity = 0.0
@@ -358,44 +374,68 @@ class TeapotMixin:
             self.teapot_beat_pending = True
 
     def teapot_step_steam(self, dt, beat):
-        """Move the puffs, and let out new ones: steadily with heat, a
-        few at once on a beat. Whether there's any steam to draw."""
+        """Move the puffs, and let out new ones: steadily with heat, and
+        a chuff on each beat. Whether there's any steam to draw.
+
+        A puff is [x, y, z, vx, vy, vz, age, life, size, alpha, drag]
+        in world space."""
 
         puffs = self.teapot_puffs
         for puff in puffs:
             puff[0] += puff[3] * dt
             puff[1] += puff[4] * dt
             puff[2] += puff[5] * dt
-            puff[3] *= 0.97
-            puff[4] *= 0.97
+            puff[3] *= puff[10]
+            puff[4] *= puff[10]
             puff[6] += dt
-        puffs[:] = [puff for puff in puffs if puff[6] < TEAPOT_STEAM_LIFE]
+        puffs[:] = [puff for puff in puffs if puff[6] < puff[7]]
 
         if not self.teapot_steam:
             puffs.clear()
             self.teapot_steam_due = 0.0
+            self.teapot_chuff_hush = 0.0
             return False
 
-        self.teapot_steam_due += TEAPOT_STEAM_RATE * self.teapot_heat ** 1.5 * dt
-        count = int(self.teapot_steam_due)
-        self.teapot_steam_due -= count
+        # Steady steam, thinner for a moment after a chuff.
+        self.teapot_chuff_hush *= 0.9
+        rate = TEAPOT_STEAM_RATE * self.teapot_heat ** 1.5 * (1.0 - 0.7 * self.teapot_chuff_hush)
+        self.teapot_steam_due += rate * dt
+        steady = int(self.teapot_steam_due)
+        self.teapot_steam_due -= steady
+        steady = min(steady, max(0, TEAPOT_STEAM_STEADY_MAX - len(puffs)))
+        chuff = 0
         if beat:
-            count += max(1, round(TEAPOT_STEAM_BURST * min(1.5, self.teapot_reactivity)))
+            chuff = min(
+                max(2, round(TEAPOT_CHUFF_PUFFS * min(1.5, self.teapot_reactivity))),
+                TEAPOT_STEAM_MAX - len(puffs) - steady,
+            )
+            self.teapot_chuff_hush = 1.0
 
-        if count:
+        if steady or chuff:
             # The spout turns with the teapot; puffs, once out, don't.
             x, y, z = teapot_mesh(int(self.teapot_detail))[5]["spout"]
             c, s = math.cos(self.teapot_spin), math.sin(self.teapot_spin)
             x, y = x * c - y * s, x * s + y * c
             out_x, out_y = c, s  # the spout points along +x before spinning
-            for _ in range(min(count, TEAPOT_STEAM_MAX - len(puffs))):
+            for _ in range(steady):
                 speed = random.uniform(0.15, 0.35)
                 puffs.append([
                     x, y, z,
                     out_x * speed + random.uniform(-0.08, 0.08),
                     out_y * speed + random.uniform(-0.08, 0.08),
                     random.uniform(0.35, 0.6),
-                    0.0,
+                    0.0, TEAPOT_STEAM_LIFE, 1.0, 0.55, 0.97,
+                ])
+            for k in range(chuff):
+                # Fast out of the spout, the first puffs fastest, then
+                # strong drag: a chuff, not a stream.
+                speed = random.uniform(1.0, 1.4) * (1.0 - 0.06 * k)
+                puffs.append([
+                    x, y, z,
+                    out_x * speed + random.uniform(-0.12, 0.12),
+                    out_y * speed + random.uniform(-0.12, 0.12),
+                    random.uniform(0.3, 0.55),
+                    0.0, TEAPOT_CHUFF_LIFE, random.uniform(1.6, 2.0), 0.85, 0.88,
                 ])
         return bool(puffs)
 
@@ -595,13 +635,13 @@ class TeapotMixin:
 
         world = self.teapot_world_to_view
         out = []
-        for x, y, z, _, _, _, age in self.teapot_puffs:
+        for x, y, z, _, _, _, age, life, scale, strength, _ in self.teapot_puffs:
             vx, vy, vz = world(x, y, z)
             sx, sy = to_screen(vx, vy, vz)
-            t = age / TEAPOT_STEAM_LIFE
-            radius = size * self.teapot_zoom * (0.025 + 0.07 * t)
+            t = age / life
+            radius = size * self.teapot_zoom * (0.025 + 0.07 * t) * scale
             # Fades in quickly, out slowly.
-            alpha = min(1.0, t * 8.0) * (1.0 - t) ** 1.3 * 0.55
+            alpha = min(1.0, t * 8.0) * (1.0 - t) ** 1.3 * strength
             out.append((vz, sx, sy, radius, alpha))
         out.sort()
         return out
