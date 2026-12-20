@@ -878,7 +878,7 @@
       - 2026-12-20: done that way instead of disabling them: Terrain
         merged into Waterfall (#25), Pipes removed (#31), Waterfall on
         GL by default (#33).
-- [ ] FPS counter overlay for visualizers, toggleable - requested, not
+- [x] FPS counter overlay for visualizers, toggleable - requested, not
       designed. "Including the mini ones" implies both the main
       window and every aux_window.py kind - unclear yet whether this
       is one shared per-window toggle or a single global setting,
@@ -887,6 +887,12 @@
       settings popover; mirror windows have neither an easy place for
       it, matching the earlier "these have no settings-dialog
       infrastructure" theme).
+      - 2026-12-20: done as one global switch, Preferences > Visualizer
+        > Rendering > Show FPS Counter (saved). Top-left corner of the
+        main window and of every mini visualizer: frames each one really
+        drew in the last second (projectM's renders; a mini window's GL
+        or Cairo draws). Mirror windows get none: they show the main
+        visualizer's frames. tools/headless-tests/fps.py.
 - [x] Needle VU meter not vertically centered - reported bug
       ("the entire VU needle dial is not centered"), root-caused and
       fixed. draw_vu_needle anchored the needle's pivot a fixed 4px
