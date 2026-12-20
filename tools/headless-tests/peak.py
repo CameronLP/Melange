@@ -18,7 +18,8 @@ def run(win):
     if win.projectm_view is None or not win.projectm_view.size_known: return True
     p = A.AuxVisualizerWindow(win, "peak"); p.show_labels = True
     check("dB by default: half amplitude reads ~90%", abs(p.db_frac(0.5) - 0.8997) < 0.01, f"{p.db_frac(0.5):.3f}")
-    dd = next(w for w in p.iter_widgets(p.settings_rows["Scale"]) if isinstance(w, Gtk.DropDown)); dd.set_selected(1)
+    p.open_settings_dialog()   # builds settings_rows (keyed by attribute)
+    dd = next(w for w in p.iter_widgets(p.settings_rows["peak_scale"]) if isinstance(w, Gtk.DropDown)); dd.set_selected(1)
     check("Scale → Linear: half amplitude reads 50%", p.peak_scale == "linear" and abs(p.db_frac(0.5) - 0.5) < 1e-9, f"{p.db_frac(0.5):.3f}")
     d = [0.5] * 1024
     for name in ("db", "linear"):
