@@ -354,7 +354,7 @@
       separate from projectM). Note "Main Visualizer" colors/background
       would freeze while it's off.
 
-- [ ] Rewrite of the mini visualizers, or at least some of them?
+- [x] Rewrite of the mini visualizers, or at least some of them?
       aux_window.py is ~7,000 lines with every kind in one class; a
       split into one module/class per kind (shared base for settings,
       colors, background, persistence) would make fixes like Needle
@@ -364,6 +364,14 @@
         six kinds on GL in mini_gl.py, Pipes and Terrain gone), but
         aux_window.py is still one class for every kind. The split into
         one module per kind is still open.
+      - 2026-12-20: split done. Each kind's drawing and settings handlers
+        are a mixin in src/kinds/ (vu, peak, oscilloscope, xy,
+        vectorscope, spectrum, spectrogram, waterfall, dvd, plus shared
+        meters, scopes and view3d); constants and audio helpers moved to
+        aux_common.py. AuxVisualizerWindow inherits the mixins, so it's
+        a pure move: all 156 methods identical (AST-compared). Per-kind
+        state is still set up in AuxVisualizerWindow.__init__. How to add
+        a kind: src/kinds/__init__.py.
 
 - [x] **Done 2026-11-25** (README rewritten after ~/Projects/twine's, new
       docs/screenshots/).

@@ -57,6 +57,7 @@ melange_sources = [
   'main.py',
   'mini_visualizer_base.py',
   'aux_window.py',
+  'aux_common.py',
   'cursor_hider.py',
   'mirror_window.py',
   'now_playing.py',
@@ -70,3 +71,22 @@ melange_sources = [
 ]
 
 install_data(melange_sources, install_dir: moduledir)
+
+# One module per mini visualizer kind (see kinds/__init__.py).
+kinds_sources = [
+  'kinds/__init__.py',
+  'kinds/meters.py',
+  'kinds/vu.py',
+  'kinds/peak.py',
+  'kinds/scopes.py',
+  'kinds/oscilloscope.py',
+  'kinds/xy.py',
+  'kinds/vectorscope.py',
+  'kinds/spectrum.py',
+  'kinds/spectrogram.py',
+  'kinds/waterfall.py',
+  'kinds/view3d.py',
+  'kinds/dvd.py',
+]
+
+install_data(kinds_sources, install_dir: moduledir / 'kinds')
