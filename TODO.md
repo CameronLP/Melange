@@ -310,13 +310,24 @@
       overflow check: Pipes' 3D view reaches ~6-8 px past the left edge
       at its narrowest sizes, Peak 1 px. Re-check on the real desktop
       for anything else that won't shrink.
+      - 2026-12-20: the real desktop found one: the header bar (see the
+        VU Needle entry), fixed. Pipes is gone.
 - [ ] Draw images with the X-Y Scope? (oscilloscope-art) - see the
       existing "Tunable X-Y Scope that can write text/draw images"
       entry; same idea, requested again.
-- [ ] Fix VU meter Needle mode - reported broken, not investigated
+- [x] Fix VU meter Needle mode - reported broken, not investigated
       yet (no details on what's wrong). Note: needles now stack
       vertically in tall windows (draw_meter_pair_stacked) - check that
       layout too.
+      - 2026-12-20: screenshots showed the needles themselves were fine:
+        in a narrow window (~125 px) both dials were cut in half on the
+        right, as were the right LED meter and the header's Close
+        button. The header bar couldn't shrink below its buttons (166
+        px; 206 px with the fullscreen button), and the visualizer was
+        laid out at the header's width and clipped. Narrow windows
+        (under 260 px) now keep only Settings and Close in the header
+        (92 px). tools/headless-tests/narrow.py checks every width from
+        100 to 300 px (main overflowed at all of them up to ~200 px).
 - [ ] New mini visualizers: Amiga Boing ball and the Utah teapot.
 - [x] Pipes colors should have a Main Visualizer option. Today the
       Match Main Visualizer slider blends the four band colors toward

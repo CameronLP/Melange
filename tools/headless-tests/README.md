@@ -52,6 +52,7 @@ gst-launch-1.0 audiotestsrc wave=pink-noise ! audioconvert ! pulsesink device=me
 | `silence.py` | Silence gate: mini visualizers hold their last frame after 3 s of digital silence, resume on sound; Keep Drawing During Silence keeps them going and is saved |
 | `autohide.py` | Header bar auto-hide (main window in fullscreen, then a maximized mirror): once hidden, small synthetic motion events keep it hidden; real movement brings it back |
 | `reverse.py` | Reverse Colors changes the colors actually drawn (Peak, VU, Spectrum, Oscilloscope pixels) and the color table GL builds during a frame |
+| `narrow.py` | Narrow windows: at every width from 100 to 300 px, the visualizer is laid out no wider than the window (the header bar fits) |
 | `perf.py` | Per-kind mini visualizer CPU cost (not PASS/FAIL) |
 | `mem.py` | RSS and Python heap at startup and with 6 mini visualizers (not PASS/FAIL) |
 | `efficiency.py` | Framerate default, color sampling only when used, pause snapshot freed, pactl off the main thread and killed with Melange, lazy preset tree |
