@@ -88,7 +88,7 @@ wavecode_0_a=1.000000
 wave_0_per_frame1=t1 = q1*6.2832; t2 = 0.1 + 0.03*q2;
 wave_0_per_frame2=t3 = equal(q9, 0);
 wave_0_per_point1=a2 = sample*6.2832 + q6;
-wave_0_per_point2=r2 = t2 + value1*0.12;
+wave_0_per_point2=r2 = t2 + value1*q3*0.12;
 wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
 wave_0_per_point5=r = 0.5 + 0.5*sin(t1 + sample*6.2832);
@@ -110,7 +110,7 @@ wavecode_1_b=1.000000
 wavecode_1_a=1.000000
 wave_1_per_frame1=t1 = q6; t2 = q1*6.2832;
 wave_1_per_frame2=t3 = equal(q9, 1);
-wave_1_per_point1=s = (sample - 0.5)*0.8; v = value1*0.12;
+wave_1_per_point1=s = (sample - 0.5)*0.8; v = value1*q3*0.12;
 wave_1_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;
 wave_1_per_point3=y = 0.5 + s*sin(t1) + v*cos(t1);
 wave_1_per_point4=r = 0.5 + 0.5*sin(t2 + 0);
@@ -132,7 +132,7 @@ wavecode_2_b=1.000000
 wavecode_2_a=1.000000
 wave_2_per_frame1=t1 = q6 + 1.5708; t2 = q1*6.2832 + 3.14;
 wave_2_per_frame2=t3 = equal(q9, 1);
-wave_2_per_point1=s = (sample - 0.5)*0.8; v = value2*0.12;
+wave_2_per_point1=s = (sample - 0.5)*0.8; v = value2*q3*0.12;
 wave_2_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;
 wave_2_per_point3=y = 0.5 + s*sin(t1) + v*cos(t1);
 wave_2_per_point4=r = 0.5 + 0.5*sin(t2 + 0);
@@ -155,7 +155,7 @@ wavecode_3_a=1.000000
 wave_3_per_frame1=t1 = q1*6.2832 + 1;
 wave_3_per_frame2=t3 = equal(q9, 2);
 wave_3_per_point1=x = 0.15 + sample*0.7;
-wave_3_per_point2=y = 0.5 + value1*0.25;
+wave_3_per_point2=y = 0.5 + value1*q3*0.25;
 wave_3_per_point3=r = 0.5 + 0.5*sin(t1 + sample*3);
 wave_3_per_point4=g = 0.5 + 0.5*sin(t1 + sample*3 + 2.094);
 wave_3_per_point5=b = 0.5 + 0.5*sin(t1 + sample*3 + 4.189);
@@ -277,6 +277,9 @@ per_frame_8=zoom = 1.025 + 0.03*punch + 0.01*(bass_att - 1);
 per_frame_9=rot = 0.018*sign(sin(time*0.11 + 0.5)) + 0.01*(treb_att - 1);
 per_frame_10=spin = spin + 0.012 + 0.03*punch;
 per_frame_11=q1 = hue; q2 = punch; q6 = spin;
+per_frame_12=amp = 0.45 + 0.55*bass_att + 0.3*mid_att;
+per_frame_13=zoom = zoom + 0.035*punch;
+per_frame_14=q2 = punch; q3 = amp;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    // smoke: blend toward blur so trails billow and soften
@@ -298,5 +301,6 @@ comp_12=`        a = abs(a - seg*floor(a/seg) - seg*0.5);
 comp_13=`        k = r*float2(cos(a), sin(a))*aspect.zw + 0.5;
 comp_14=`    }
 comp_15=`    ret = tex2D(sampler_main, k).xyz + GetBlur1(k)*0.5 + GetBlur2(k)*0.45;
-comp_16=`    ret = 1 - exp(-ret*1.5);
-comp_17=`}
+comp_16=`    ret *= 1 + 0.45*q2;
+comp_17=`    ret = 1 - exp(-ret*1.5);
+comp_18=`}

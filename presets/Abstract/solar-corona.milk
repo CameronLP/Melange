@@ -85,38 +85,49 @@ wavecode_0_r=1.000000
 wavecode_0_g=1.000000
 wavecode_0_b=1.000000
 wavecode_0_a=1.000000
-wave_0_per_frame1=t1 = 0.125;
 wave_0_per_point1=a2 = sample*6.2832;
-wave_0_per_point2=r2 = t1 + abs(value1)*0.12;
+wave_0_per_point2=r2 = 0.13 + abs(value1)*q3*0.3;
 wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
-wave_0_per_point5=r = 1; g = 1; b = 1; a = 1;
-wavecode_1_enabled=0
-wavecode_1_samples=512
+wave_0_per_point5=r = 1; g = 1; b = 1; a = 0.6;
+wavecode_1_enabled=1
+wavecode_1_samples=256
 wavecode_1_sep=0
 wavecode_1_bSpectrum=0
 wavecode_1_bUseDots=0
 wavecode_1_bDrawThick=1
 wavecode_1_bAdditive=1
 wavecode_1_scaling=1.000000
-wavecode_1_smoothing=0.500000
+wavecode_1_smoothing=0.200000
 wavecode_1_r=1.000000
 wavecode_1_g=1.000000
 wavecode_1_b=1.000000
 wavecode_1_a=1.000000
-wavecode_2_enabled=0
-wavecode_2_samples=512
+wave_1_per_point1=odd = above(sample*128 - floor(sample*128), 0.5);
+wave_1_per_point2=a2 = 1*sample*3.1416 - 1.5708;
+wave_1_per_point3=r2 = 0.125 + odd*min(abs(value2)*q3*0.3, 0.32);
+wave_1_per_point4=x = 0.5 + r2*cos(a2)*0.6;
+wave_1_per_point5=y = 0.5 + r2*sin(a2);
+wave_1_per_point6=r = 1; g = 1; b = 1; a = 0.35;
+wavecode_2_enabled=1
+wavecode_2_samples=256
 wavecode_2_sep=0
 wavecode_2_bSpectrum=0
 wavecode_2_bUseDots=0
 wavecode_2_bDrawThick=1
 wavecode_2_bAdditive=1
 wavecode_2_scaling=1.000000
-wavecode_2_smoothing=0.500000
+wavecode_2_smoothing=0.200000
 wavecode_2_r=1.000000
 wavecode_2_g=1.000000
 wavecode_2_b=1.000000
 wavecode_2_a=1.000000
+wave_2_per_point1=odd = above(sample*128 - floor(sample*128), 0.5);
+wave_2_per_point2=a2 = -1*sample*3.1416 - 1.5708;
+wave_2_per_point3=r2 = 0.125 + odd*min(abs(value2)*q3*0.3, 0.32);
+wave_2_per_point4=x = 0.5 + r2*cos(a2)*0.6;
+wave_2_per_point5=y = 0.5 + r2*sin(a2);
+wave_2_per_point6=r = 1; g = 1; b = 1; a = 0.35;
 wavecode_3_enabled=0
 wavecode_3_samples=512
 wavecode_3_sep=0
@@ -233,21 +244,22 @@ per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
 per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=zoom = 1.03 + 0.01*(bass_att - 1);
+per_frame_5=zoom = 1.035 + 0.02*(bass_att - 1) + 0.05*punch;
 per_frame_6=rot = 0.006*sin(time*0.11);
-per_frame_7=q2 = punch; q3 = vol;
-per_pixel_1=zoom = zoom + 0.02*sin(ang*7 + time*0.8)*rad;
-per_pixel_2=rot = rot + 0.01*sin(ang*3 - time*0.5)*rad;
+per_frame_7=amp = 0.4 + 0.6*bass_att + 0.4*mid_att;
+per_frame_8=q2 = punch; q3 = amp;
+per_pixel_1=zoom = zoom + (0.03 + 0.04*q2)*sin(ang*7 + time*0.8)*rad;
+per_pixel_2=rot = rot + (0.01 + 0.02*q3)*sin(ang*3 - time*0.5)*rad;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    ret = tex2D(sampler_main, uv).xyz;
 warp_4=`    ret = lerp(ret, GetBlur1(uv), 0.3);
-warp_5=`    ret = ret*0.97 - 0.003;
+warp_5=`    ret = ret*0.955 - 0.004;
 warp_6=`}
 comp_1=`shader_body
 comp_2=`{
 comp_3=`    // fire palette with an eclipsed sun in the middle (fixed size: it doesn't pulse)
-comp_4=`    float v = dot(tex2D(sampler_main, uv).xyz, float3(0.3333, 0.3333, 0.3333)) + dot(GetBlur2(uv), float3(0.3333, 0.3333, 0.3333))*0.6;
+comp_4=`    float v = (dot(tex2D(sampler_main, uv).xyz, float3(0.3333, 0.3333, 0.3333)) + dot(GetBlur2(uv), float3(0.3333, 0.3333, 0.3333))*0.6)*0.55;
 comp_5=`    float3 fire = saturate(float3(v*3, v*3 - 1, v*3 - 2));
 comp_6=`    float r = length((uv - 0.5)*aspect.xy);
 comp_7=`    float R = 0.12;

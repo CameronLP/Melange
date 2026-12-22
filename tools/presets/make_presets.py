@@ -262,31 +262,44 @@ PRESETS["Claude - Acid Lattice"] = dict(
 """,
 )
 
+# Flares for both corona presets: a waveform ring and frequency spikes that reach
+# far out from the disk (radius 0.12) and grow with the music (q3). The disk
+# itself stays the same size.
+CORONA_WAVES = [
+    dict(samples=512, smoothing=0.3,
+         per_point=["a2 = sample*6.2832;", "r2 = 0.13 + abs(value1)*q3*0.3;",
+                    "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                    "r = 1; g = 1; b = 1; a = 0.6;"]),
+] + [
+    dict(samples=256, smoothing=0.2,
+         per_point=["odd = above(sample*128 - floor(sample*128), 0.5);",
+                    f"a2 = {side}*sample*3.1416 - 1.5708;",
+                    "r2 = 0.125 + odd*min(abs(value2)*q3*0.3, 0.32);",
+                    "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                    "r = 1; g = 1; b = 1; a = 0.35;"])
+    for side in (1, -1)
+]
+
 PRESETS["Claude - Solar Corona"] = dict(
     base=dict(zoom=1.035, fDecay=0.97),
     init=BEAT_INIT,
     frame=BEAT + [
-        "zoom = 1.03 + 0.01*(bass_att - 1);",
+        "zoom = 1.035 + 0.02*(bass_att - 1) + 0.05*punch;",
         "rot = 0.006*sin(time*0.11);",
-        "q2 = punch; q3 = vol;",
+        "amp = 0.4 + 0.6*bass_att + 0.4*mid_att;",
+        "q2 = punch; q3 = amp;",
     ],
-    pixel=["zoom = zoom + 0.02*sin(ang*7 + time*0.8)*rad;",
-           "rot = rot + 0.01*sin(ang*3 - time*0.5)*rad;"],
-    waves=[
-        dict(samples=512, smoothing=0.3,
-             per_frame=["t1 = 0.125;"],
-             per_point=["a2 = sample*6.2832;", "r2 = t1 + abs(value1)*0.12;",
-                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
-                        "r = 1; g = 1; b = 1; a = 1;"]),
-    ],
+    pixel=["zoom = zoom + (0.03 + 0.04*q2)*sin(ang*7 + time*0.8)*rad;",
+           "rot = rot + (0.01 + 0.02*q3)*sin(ang*3 - time*0.5)*rad;"],
+    waves=CORONA_WAVES,
     warp="""
     ret = tex2D(sampler_main, uv).xyz;
     ret = lerp(ret, GetBlur1(uv), 0.3);
-    ret = ret*0.97 - 0.003;
+    ret = ret*0.955 - 0.004;
 """,
     comp=f"""
     // fire palette with an eclipsed sun in the middle (fixed size: it doesn't pulse)
-    float v = dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6;
+    float v = (dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6)*0.55;
     float3 fire = saturate(float3(v*3, v*3 - 1, v*3 - 2));
     float r = length((uv - 0.5)*aspect.xy);
     float R = 0.12;
@@ -714,27 +727,22 @@ PRESETS["Claude - Solar Corona Prism"] = dict(
     init=BEAT_INIT,
     frame=BEAT + [
         "hue = hue + 0.003 + isbeat*0.12;",
-        "zoom = 1.03 + 0.01*(bass_att - 1);",
+        "zoom = 1.035 + 0.02*(bass_att - 1) + 0.05*punch;",
         "rot = 0.006*sin(time*0.11);",
-        "q1 = hue; q2 = punch; q3 = vol;",
+        "amp = 0.4 + 0.6*bass_att + 0.4*mid_att;",
+        "q1 = hue; q2 = punch; q3 = amp;",
     ],
-    pixel=["zoom = zoom + 0.02*sin(ang*7 + time*0.8)*rad;",
-           "rot = rot + 0.01*sin(ang*3 - time*0.5)*rad;"],
-    waves=[
-        dict(samples=512, smoothing=0.3,
-             per_frame=["t1 = 0.125;"],
-             per_point=["a2 = sample*6.2832;", "r2 = t1 + abs(value1)*0.12;",
-                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
-                        "r = 1; g = 1; b = 1; a = 1;"]),
-    ],
+    pixel=["zoom = zoom + (0.03 + 0.04*q2)*sin(ang*7 + time*0.8)*rad;",
+           "rot = rot + (0.01 + 0.02*q3)*sin(ang*3 - time*0.5)*rad;"],
+    waves=CORONA_WAVES,
     warp="""
     ret = tex2D(sampler_main, uv).xyz;
     ret = lerp(ret, GetBlur1(uv), 0.3);
-    ret = ret*0.97 - 0.003;
+    ret = ret*0.955 - 0.004;
 """,
     comp=f"""
     // same flares, but the palette spins around the sun and jumps on every beat
-    float v = dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6;
+    float v = (dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6)*0.55;
     float2 p = (uv - 0.5)*aspect.xy;
     float r = length(p);
     float an = atan2(p.y, p.x);
@@ -858,6 +866,223 @@ PRESETS["Classic - iTunes Classic"] = dict(
     ret = 1 - exp(-ret*1.5);
 """,
 )
+
+
+# ---------------------------------------------------------------- iTunes Classic configurations
+# The old iTunes visualizer mixed a waveform "form", a flow "effect" and a colour
+# map. Each preset below is one such combination. classic_react() (applied to
+# every "Classic - " preset at the end) scales the waveforms by the music and
+# adds the beat kick and flash.
+def mirror(kind):
+    if kind == "lr":
+        return "float2 k = float2(abs(uv.x - 0.5) + 0.5, uv.y);"
+    if kind == "quad":
+        return "float2 k = abs(uv - 0.5) + 0.5;"
+    if kind.startswith("kal"):
+        n = int(kind[3:])
+        return f"""float2 p = (uv - 0.5)*aspect.xy;
+    float r = length(p);
+    float a = atan2(p.y, p.x) + 31.4159;
+    float seg = {6.2832 / n:.5f};
+    a = abs(a - seg*floor(a/seg) - seg*0.5);
+    float2 k = r*float2(cos(a), sin(a))*aspect.zw + 0.5;"""
+    return "float2 k = uv;"
+
+
+def classic_comp(kind, extra=""):
+    return f"""
+    {mirror(kind)}
+    ret = tex2D(sampler_main, k).xyz + GetBlur1(k)*0.55 + GetBlur2(k)*0.45;{extra}
+    ret = 1 - exp(-ret*1.6);
+"""
+
+
+def classic_warp(decay=0.972, smoke=0.45):
+    return f"""
+    ret = lerp(tex2D(sampler_main, uv).xyz, GetBlur1(uv), {smoke});
+    ret = ret*{decay} - 0.002;
+"""
+
+
+SPOKE = ["s = (sample - 0.5)*0.9; v = value1*0.12;",
+         "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+         "y = 0.5 + s*sin(t1) + v*cos(t1);"]
+
+PRESETS["Classic - Spectrum Rings"] = dict(
+    base=dict(zoom=1.04, fDecay=0.98),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.06;", "zoom = 1.035;",
+                  "rot = 0.01*sin(time*0.3);", "q1 = hue;"],
+    waves=[
+        # frequency spectrum bent into a ring; the mirror makes it symmetric
+        dict(bSpectrum=1, samples=512, smoothing=0.3, per_frame=["t1 = q1*6.2832;"],
+             per_point=["a2 = sample*3.1416 - 1.5708;", "r2 = 0.06 + min(value1*0.2, 0.32);",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*4") + ["a = 1;"]),
+        dict(samples=512, smoothing=0.6, per_frame=["t1 = q1*6.2832 + 3.14;"],
+             per_point=["a2 = sample*6.2832;", "r2 = 0.2 + value1*0.06;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "0") + ["a = 0.7;"]),
+    ],
+    warp=classic_warp(0.955, 0.35),
+    comp=classic_comp("lr"),
+)
+
+PRESETS["Classic - Fountain"] = dict(
+    base=dict(zoom=1.0, warp=0.4),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0025 + isbeat*0.05;", "q1 = hue;"],
+    # everything rises and spreads sideways from the middle, like spray
+    pixel=["dy = -0.008 - 0.01*q2;", "dx = (x - 0.5)*(0.02 + 0.03*q2);"],
+    waves=[
+        dict(smoothing=0.6, per_frame=[f"t1 = q1*6.2832 + {k*1.2};"],
+             per_point=[f"x = 0.5 + ({k*2-1})*0.03 + value{k+1}*0.3*(1 - sample*0.5);", "y = 0.02 + sample*0.35;"]
+                       + rainbow("t1", "sample*3") + ["a = 1;"])
+        for k in range(2)
+    ],
+    shapes=[
+        # droplets falling back down
+        dict(sides=10, num_inst=12, rad=0.006, a=1, a2=0.2,
+             per_frame=["k = frac(time*0.4 + instance*0.083);",
+                        "sd = instance*7.13;",
+                        "x = 0.5 + (frac(sd) - 0.5)*0.6*k;",
+                        "y = 0.35 + 1.4*k - 1.6*k*k;",
+                        "r = 0.5 + 0.5*sin(q1*6.28 + instance); g = 0.5 + 0.5*sin(q1*6.28 + instance + 2.094); b = 0.5 + 0.5*sin(q1*6.28 + instance + 4.189);",
+                        "r2 = r; g2 = g; b2 = b; a = 1 - k*0.7;"]),
+    ],
+    warp=classic_warp(0.955, 0.4),
+    comp=classic_comp("lr"),
+)
+
+PRESETS["Classic - Spiral Galaxy"] = dict(
+    base=dict(zoom=0.99, rot=0.03),
+    init=BEAT_INIT + ["spin = 0;"],
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.04;", "spin = spin + 0.02 + 0.05*punch;",
+                  "rot = 0.03 + 0.05*punch;", "q1 = hue; q6 = spin;"],
+    pixel=["rot = rot*(1.2 - rad);", "zoom = 0.99 - 0.015*rad;"],
+    waves=[
+        dict(bUseDots=1, samples=512, smoothing=0.4,
+             per_frame=[f"t1 = q6 + {k*3.1416}; t2 = q1*6.2832 + {k*2};"],
+             per_point=["a2 = sample*9.42 + t1;", "r2 = 0.03 + sample*0.42 + value1*0.05;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t2", "sample*5") + ["a = 1 - sample*0.4;"])
+        for k in range(2)
+    ],
+    warp=classic_warp(0.975, 0.35),
+    comp=classic_comp("none"),
+)
+
+PRESETS["Classic - Starburst"] = dict(
+    base=dict(zoom=1.04),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.003 + isbeat*0.08;", "rot = 0.02*sin(time*0.2);", "q1 = hue;"],
+    waves=[
+        # spikes: every other point sits on the centre, the rest reach out by loudness
+        dict(samples=96, smoothing=0.1, bDrawThick=0, per_frame=["t1 = q1*6.2832;"],
+             per_point=["odd = above(sample*48 - floor(sample*48), 0.5);",
+                        "a2 = sample*6.2832;", "r2 = odd*(0.03 + min(abs(value1)*0.5, 0.45));",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6") + ["a = 0.7;"]),
+    ],
+    warp=classic_warp(0.9, 0.25),
+    comp=classic_comp("quad"),
+)
+
+PRESETS["Classic - Wave Tunnel"] = dict(
+    base=dict(zoom=0.94, rot=0.02),
+    init=BEAT_INIT + ["spin = 0;"],
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.05;", "spin = spin + 0.006 + 0.03*punch;",
+                  "zoom = 0.94;", "rot = 0.02 + 0.03*(treb_att - 1);", "q1 = hue; q6 = spin;"],
+    waves=[
+        dict(smoothing=0.6, per_frame=[f"t1 = q6 + {k*1.5708}; t2 = q1*6.2832 + {k*1.6};"],
+             per_point=SPOKE + rainbow("t2", "sample*2") + ["a = 1;"])
+        for k in range(2)
+    ],
+    warp=classic_warp(0.98, 0.3),
+    comp=classic_comp("quad"),
+)
+
+PRESETS["Classic - Butterfly"] = dict(
+    base=dict(zoom=1.01, warp=0.8),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.05;", "q1 = hue; q6 = time*0.4;"],
+    pixel=["rot = 0.03*sin(y*6 + time)*q2;"],
+    waves=[
+        # left/right channels as x/y, slowly turning (a mono signal still draws a figure)
+        dict(samples=512, smoothing=0.5, per_frame=["t1 = q6; t2 = q1*6.2832;"],
+             per_point=["u = value1*0.35; w = (value2 + sin(sample*37.7)*value1*0.4)*0.35;",
+                        "x = 0.5 + (u*cos(t1) - w*sin(t1))*0.6;", "y = 0.5 + u*sin(t1) + w*cos(t1);"]
+                       + rainbow("t2", "sample*6") + ["a = 1;"]),
+    ],
+    warp=classic_warp(0.97, 0.45),
+    comp=classic_comp("lr"),
+)
+
+PRESETS["Classic - Pinwheel"] = dict(
+    base=dict(zoom=1.03),
+    init=BEAT_INIT + ["spin = 0;"],
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.05;", "spin = spin + 0.025 + 0.08*punch;",
+                  "rot = -0.01;", "q1 = hue; q6 = spin;"],
+    waves=[
+        dict(smoothing=0.7, per_frame=[f"t1 = q6 + {k*1.0472:.4f}; t2 = q1*6.2832 + {k*2.094:.3f};"],
+             per_point=SPOKE + rainbow("t2", "sample*3") + ["a = 1;"])
+        for k in range(3)
+    ],
+    warp=classic_warp(0.945, 0.3),
+    comp=classic_comp("kal6"),
+)
+
+PRESETS["Classic - Ripple Pond"] = dict(
+    base=dict(zoom=1.0, fDecay=0.98),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0015 + isbeat*0.07;", "q1 = hue;"],
+    # rings of the picture ripple outward on each kick
+    pixel=["zoom = 1.01 + 0.04*sin(rad*28 - time*7)*q2;"],
+    waves=[
+        dict(samples=512, smoothing=0.5, per_frame=["t1 = q1*6.2832;"],
+             per_point=["a2 = sample*6.2832;", "r2 = 0.1 + value1*0.08;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6.2832") + ["a = 1;"]),
+    ],
+    shapes=[
+        dict(sides=64, a=0, a2=0, border_a=1, thickOutline=1, num_inst=3,
+             per_frame=["k = frac(time*0.6 + instance*0.333);",
+                        "rad = 0.08 + 0.5*k;", "border_a = (1 - k)*(0.3 + 0.7*q2);",
+                        "border_r = 0.6 + 0.4*sin(q1*6.28 + k*3); border_g = 0.6 + 0.4*sin(q1*6.28 + 2 + k*3); border_b = 0.6 + 0.4*sin(q1*6.28 + 4 + k*3);"]),
+    ],
+    warp=classic_warp(0.95, 0.35),
+    comp=classic_comp("none"),
+)
+
+PRESETS["Classic - Neon Helix"] = dict(
+    base=dict(zoom=1.0, dx=0.006),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0025 + isbeat*0.05;", "dx = 0.004 + 0.01*punch;",
+                  "q1 = hue; q6 = time*2.5;"],
+    waves=[
+        dict(bUseDots=k, samples=384, smoothing=0.5,
+             per_frame=[f"t1 = q6 + {k*3.1416}; t2 = q1*6.2832 + {k*3};"],
+             per_point=["x = sample;",
+                        "y = 0.5 + 0.18*sin(sample*12.566 + t1) + value1*0.08;"]
+                       + rainbow("t2", "sample*6") + ["a = 0.6 + 0.4*sin(sample*12.566 + t1 + 1.57);"])
+        for k in range(2)
+    ],
+    warp=classic_warp(0.965, 0.35),
+    comp=classic_comp("quad"),
+)
+
+
+def classic_react(spec):
+    """Louder music, bigger shapes: scale every waveform by the level (q3),
+    give the beat a zoom kick, and flash the picture on each kick (q2)."""
+    spec["frame"] = spec["frame"] + [
+        "amp = 0.45 + 0.55*bass_att + 0.3*mid_att;",
+        "zoom = zoom + 0.035*punch;",
+        "q2 = punch; q3 = amp;",
+    ]
+    for w in spec.get("waves", []):
+        w["per_point"] = [re.sub(r"value([12])\*", r"value\1*q3*", ln) for ln in w["per_point"]]
+    spec["comp"] = spec["comp"].replace("    ret = 1 - exp(", "    ret *= 1 + 0.45*q2;\n    ret = 1 - exp(", 1)
 
 
 # ---------------------------------------------------------------- layered / parallax
@@ -1300,15 +1525,29 @@ float3 shipDir(float fi) { float an = q7*(1.2 + 0.2*fi) + fi*1.256; return float
 # centreline at S+z is shifted by the curve relative to the camera's heading at S.
 # Walls/rails are found by solving for the distance where the ray reaches their lateral
 # offset; cars and lamps are sprites placed at their world distance.
+ROAD_HASH = "float hash(float2 p) { float3 p3 = frac(float3(p.x, p.y, p.x)*0.1031); p3 += dot(p3, p3.yzx + 33.33); return frac((p3.x + p3.y)*p3.z); }"
 ROAD_COMMON = """
 float wallZ(float target, float side, float px, float S, float sl, float yaw, float lane0)
 {
-    float zw = 50;
-    for (int k = 0; k < 4; k++) {
-        float relw = roadX(S + zw) - roadX(S) - zw*sl + zw*yaw;
-        zw = (side*target - lane0 + relw)/px;
+    // march out along the ray until it is further than target from the road's
+    // centreline, then bisect; robust where a fixed-point solve breaks down
+    float z = 1;
+    float zp = 1;
+    for (int k = 0; k < 48; k++) {
+        float w = px*z - (roadX(S + z) - roadX(S) - z*sl + z*yaw) + lane0;
+        if (abs(w) > target) {
+            float lo = zp, hi = z;
+            for (int j = 0; j < 6; j++) {
+                float zm = 0.5*(lo + hi);
+                float wm = px*zm - (roadX(S + zm) - roadX(S) - zm*sl + zm*yaw) + lane0;
+                if (abs(wm) > target) hi = zm; else lo = zm;
+            }
+            return hi;
+        }
+        zp = z;
+        z = z*1.12 + 0.2;
     }
-    return zw;
+    return -1;
 }
 float3 lightDot(float2 p, float2 lp, float r) { return r*r/(dot(p - lp, p - lp) + r*r); }"""
 
@@ -1335,7 +1574,7 @@ PRESETS["Claude - Tokyo Expressway"] = dict(
     warp="""
     ret = 0;
 """,
-    comp_pre=HASH + """
+    comp_pre=ROAD_HASH + """
 float roadX(float s) { return 6*sin(s*0.013) + 3*sin(s*0.031 + 1); }
 float roadDX(float s) { return 0.078*cos(s*0.013) + 0.093*cos(s*0.031 + 1); }
 float roadY(float s) { return 7*sin(s*0.009) + 3.5*sin(s*0.021 + 2); }
@@ -1493,7 +1732,7 @@ PRESETS["Claude - Touge Night Run"] = dict(
     warp="""
     ret = 0;
 """,
-    comp_pre=HASH + """
+    comp_pre=ROAD_HASH + """
 float roadX(float s) { return 22*sin(s*0.011) + 10*sin(s*0.027 + 1) + 4*sin(s*0.063 + 2); }
 float roadDX(float s) { return 0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.252*cos(s*0.063 + 2); }""" + ROAD_COMMON,
     comp="""
@@ -1588,6 +1827,22 @@ float roadDX(float s) { return 0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.25
     ret = 1 - exp(-col*1.8);
 """,
 )
+
+
+# Flat versions: Tokyo without the hills, Touge without the banking and with gentler bends.
+import copy as _copy
+_t = _copy.deepcopy(PRESETS["Claude - Tokyo Expressway"])
+_t["comp_pre"] = (_t["comp_pre"]
+    .replace("float roadY(float s) { return 7*sin(s*0.009) + 3.5*sin(s*0.021 + 2); }", "float roadY(float s) { return 0; }")
+    .replace("float roadDY(float s) { return 0.063*cos(s*0.009) + 0.0735*cos(s*0.021 + 2); }", "float roadDY(float s) { return 0; }"))
+_t["comp"] = _t["comp"].replace("over hills", "on the flat")
+PRESETS["Claude - Tokyo Expressway Flat"] = _t
+_g = _copy.deepcopy(PRESETS["Claude - Touge Night Run"])
+_g["frame"] = [ln.replace("q4 = cv*6;", "q4 = 0;").replace("cv = -22*", "cv = 0.6*(-22*").replace("*sin(S*0.063 + 2);", "*sin(S*0.063 + 2));") if ln.startswith(("cv =", "q1 =")) else ln for ln in _g["frame"]]
+_g["comp_pre"] = (_g["comp_pre"]
+    .replace("return 22*sin(s*0.011) + 10*sin(s*0.027 + 1) + 4*sin(s*0.063 + 2);", "return 0.6*(22*sin(s*0.011) + 10*sin(s*0.027 + 1) + 4*sin(s*0.063 + 2));")
+    .replace("return 0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.252*cos(s*0.063 + 2);", "return 0.6*(0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.252*cos(s*0.063 + 2));"))
+PRESETS["Claude - Touge Night Run Flat"] = _g
 
 
 # ---------------------------------------------------------------- terrain fly-through (ray marched)
@@ -1822,6 +2077,11 @@ PRESETS["Claude - Future City Flythrough"] = dict(
 def slug(name):
     name = name.replace("Claude - ", "").replace("Classic - ", "classic-")
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+for _name, _spec in PRESETS.items():
+    if _name.startswith("Classic - "):
+        classic_react(_spec)
 
 
 if __name__ == "__main__":
