@@ -30,7 +30,7 @@ that react to the same audio.
   with OpenGL. There's no browser engine in between.
 - **About 9,800 presets built in.** projectM's
   [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
-  collection and the MilkDrop texture pack, plus 62 of Melange's own
+  collection and the MilkDrop texture pack, plus 64 of Melange's own
   (fly-throughs, iTunes-style classics, machinery), browsable as a
   Category › Subfolder tree or by search.
 - **Your own presets.** Open `.milk` files with Load Preset… (Ctrl+O, the
