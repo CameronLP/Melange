@@ -87,7 +87,7 @@ wavecode_0_b=1.000000
 wavecode_0_a=1.000000
 wave_0_per_point1=a2 = sample*6.2832;
 wave_0_per_point2=r2 = 0.13 + abs(value1)*q3*0.3;
-wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
+wave_0_per_point3=x = 0.5 + r2*cos(a2);
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
 wave_0_per_point5=r = 1; g = 1; b = 1; a = 0.6;
 wavecode_1_enabled=1
@@ -106,7 +106,7 @@ wavecode_1_a=1.000000
 wave_1_per_point1=odd = above(sample*128 - floor(sample*128), 0.5);
 wave_1_per_point2=a2 = 1*sample*3.1416 - 1.5708;
 wave_1_per_point3=r2 = 0.125 + odd*min(abs(value2)*q3*0.3, 0.32);
-wave_1_per_point4=x = 0.5 + r2*cos(a2)*0.6;
+wave_1_per_point4=x = 0.5 + r2*cos(a2);
 wave_1_per_point5=y = 0.5 + r2*sin(a2);
 wave_1_per_point6=r = 1; g = 1; b = 1; a = 0.35;
 wavecode_2_enabled=1
@@ -125,7 +125,7 @@ wavecode_2_a=1.000000
 wave_2_per_point1=odd = above(sample*128 - floor(sample*128), 0.5);
 wave_2_per_point2=a2 = -1*sample*3.1416 - 1.5708;
 wave_2_per_point3=r2 = 0.125 + odd*min(abs(value2)*q3*0.3, 0.32);
-wave_2_per_point4=x = 0.5 + r2*cos(a2)*0.6;
+wave_2_per_point4=x = 0.5 + r2*cos(a2);
 wave_2_per_point5=y = 0.5 + r2*sin(a2);
 wave_2_per_point6=r = 1; g = 1; b = 1; a = 0.35;
 wavecode_3_enabled=0

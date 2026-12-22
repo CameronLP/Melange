@@ -89,7 +89,7 @@ wave_0_per_frame1=t1 = q1*6.2832; t2 = 0.1 + 0.03*q2;
 wave_0_per_frame2=t3 = equal(q9, 0);
 wave_0_per_point1=a2 = sample*6.2832 + q6;
 wave_0_per_point2=r2 = t2 + value1*q3*0.12;
-wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
+wave_0_per_point3=x = 0.5 + r2*cos(a2);
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
 wave_0_per_point5=r = 0.5 + 0.5*sin(t1 + sample*6.2832);
 wave_0_per_point6=g = 0.5 + 0.5*sin(t1 + sample*6.2832 + 2.094);
@@ -111,7 +111,7 @@ wavecode_1_a=1.000000
 wave_1_per_frame1=t1 = q6; t2 = q1*6.2832;
 wave_1_per_frame2=t3 = equal(q9, 1);
 wave_1_per_point1=s = (sample - 0.5)*0.8; v = value1*q3*0.12;
-wave_1_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;
+wave_1_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1));
 wave_1_per_point3=y = 0.5 + s*sin(t1) + v*cos(t1);
 wave_1_per_point4=r = 0.5 + 0.5*sin(t2 + 0);
 wave_1_per_point5=g = 0.5 + 0.5*sin(t2 + 0 + 2.094);
@@ -133,7 +133,7 @@ wavecode_2_a=1.000000
 wave_2_per_frame1=t1 = q6 + 1.5708; t2 = q1*6.2832 + 3.14;
 wave_2_per_frame2=t3 = equal(q9, 1);
 wave_2_per_point1=s = (sample - 0.5)*0.8; v = value2*q3*0.12;
-wave_2_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;
+wave_2_per_point2=x = 0.5 + (s*cos(t1) - v*sin(t1));
 wave_2_per_point3=y = 0.5 + s*sin(t1) + v*cos(t1);
 wave_2_per_point4=r = 0.5 + 0.5*sin(t2 + 0);
 wave_2_per_point5=g = 0.5 + 0.5*sin(t2 + 0 + 2.094);
@@ -186,7 +186,7 @@ shapecode_0_border_b=1.000000
 shapecode_0_border_a=0.000000
 shape_0_per_frame1=k = ((time*0.35 + instance*0.1) - floor(time*0.35 + instance*0.1));
 shape_0_per_frame2=an = instance*2.39996 + q6*0.5;
-shape_0_per_frame3=x = 0.5 + k*0.45*cos(an)*0.6; y = 0.5 + k*0.45*sin(an);
+shape_0_per_frame3=x = 0.5 + k*0.45*cos(an); y = 0.5 + k*0.45*sin(an);
 shape_0_per_frame4=rad = 0.004 + 0.012*k + 0.01*q2;
 shape_0_per_frame5=r = 0.5 + 0.5*sin(q1*6.28 + instance); g = 0.5 + 0.5*sin(q1*6.28 + instance + 2.094); b = 0.5 + 0.5*sin(q1*6.28 + instance + 4.189);
 shape_0_per_frame6=r2 = r; g2 = g; b2 = b; a = 1 - k;

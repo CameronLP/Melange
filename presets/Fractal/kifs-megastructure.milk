@@ -274,16 +274,16 @@ comp_36=`shader_body
 comp_37=`{
 comp_38=`    // flying down the main shaft of an endless Menger/KIFS megastructure
 comp_39=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
-comp_40=`    float3 ro = float3(8 + 0.9*sin(q1*0.07), 8 + 0.9*cos(q1*0.05), q1);
+comp_40=`    float3 ro = float3(0.9*sin(q1*0.07), 0.9*cos(q1*0.05), q1);
 comp_41=`    float3 ta = ro + float3(1.5*sin(q4*0.06), 1.2*sin(q4*0.045 + 1) + 0.6, 4);
 comp_42=`    float3 rd = camRay(ro, ta, 0.4*sin(q4*0.03), p, 0.9);
 comp_43=`    float t = 0.05;
 comp_44=`    float hit = 0;
 comp_45=`    float it = 0;
-comp_46=`    for (int i = 0; i < 130; i++) {
+comp_46=`    for (int i = 0; i < 170; i++) {
 comp_47=`        float d = scene(ro + rd*t, q2);
 comp_48=`        if (d < 0.0015*t) { hit = 1; break; }
-comp_49=`        t += d;
+comp_49=`        t += d*0.65;
 comp_50=`        it += 1;
 comp_51=`        if (t > 80) break;
 comp_52=`    }
@@ -303,7 +303,13 @@ comp_65=`        // magenta and green light bleeding out of the deepest holes
 comp_66=`        float3 acc = h21(floor(pos.xy*0.125) + floor(pos.z*0.125)*3.7) > 0.5 ? float3(1.0, 0.1, 0.7) : float3(0.2, 1.0, 0.4);
 comp_67=`        float fine = step(3.5, trap);
 comp_68=`        col += acc*fine*(1 - ao)*(0.04 + 0.25*q3)*exp(-t*0.08);
-comp_69=`        col = lerp(col, fogc, 1 - exp(-t*0.035));
-comp_70=`    }
-comp_71=`    ret = 1 - exp(-col*1.7);
-comp_72=`}
+comp_69=`        // circuit lines on the 16/9 grid light up in waves with the bass, colour drifts
+comp_70=`        float3 gq = abs(frac(pos*0.5625) - 0.5);
+comp_71=`        float gl = min(min(gq.x + gq.y, gq.y + gq.z), gq.z + gq.x);
+comp_72=`        float wave = 0.5 + 0.5*sin(pos.z*0.35 - q4*5);
+comp_73=`        float3 lc = 0.5 + 0.5*cos(6.2832*(q4*0.03 + pos.z*0.005 + float3(0, 0.33, 0.67)));
+comp_74=`        col += lc*exp(-gl*60)*(0.05 + 0.9*q5*wave*wave + 1.4*q3)*exp(-t*0.04);
+comp_75=`        col = lerp(col, fogc, 1 - exp(-t*0.035));
+comp_76=`    }
+comp_77=`    ret = 1 - exp(-col*1.7);
+comp_78=`}

@@ -89,7 +89,7 @@ wave_0_per_frame1=t1 = q1*6.2832;
 wave_0_per_point1=odd = above(sample*48 - floor(sample*48), 0.5);
 wave_0_per_point2=a2 = sample*6.2832;
 wave_0_per_point3=r2 = odd*(0.03 + min(abs(value1)*0.5, 0.45));
-wave_0_per_point4=x = 0.5 + r2*cos(a2)*0.6;
+wave_0_per_point4=x = 0.5 + r2*cos(a2);
 wave_0_per_point5=y = 0.5 + r2*sin(a2);
 wave_0_per_point6=r = 0.5 + 0.5*sin(t1 + sample*6);
 wave_0_per_point7=g = 0.5 + 0.5*sin(t1 + sample*6 + 2.094);

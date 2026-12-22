@@ -14,8 +14,8 @@ PRESETS = REPO / "presets"
 CREAM = Path(os.environ.get("CREAM_OF_THE_CROP",
                             Path.home() / "Projects/presets-cream-of-the-crop"))
 
-FRACTAL = ("mandelbrot-", "julia-", "kifs-")
-FLYTHROUGH = ("bryce-", "gothic-", "black-hole-", "city-", "future-", "lava-", "mountain-", "nebula-", "neon-grid-",
+FRACTAL = ("mandelbrot-", "julia-", "kifs-", "megastructure-")
+FLYTHROUGH = ("net-dive", "bryce-", "gothic-", "black-hole-", "city-", "future-", "lava-", "mountain-", "nebula-", "neon-grid-",
               "night-forest-", "orbital-", "solar-system-", "starfield-",
               "tokyo-", "touge-", "hyperspace-")
 
