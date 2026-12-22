@@ -2079,6 +2079,508 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
+# ---------------------------------------------------------------- fractals, Bryce, cathedral, black hole
+H21 = "float h21(float2 p) { float3 q = frac(float3(p.x, p.y, p.x)*0.1031); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }"
+SCREEN = "float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);"
+LOOKAT = """
+float3 camRay(float3 ro, float3 ta, float roll, float2 p, float fl)
+{
+    float3 fw = normalize(ta - ro);
+    float3 rt = normalize(cross(float3(sin(roll), cos(roll), 0), fw));
+    float3 up = cross(fw, rt);
+    return normalize(fw*fl + rt*p.x + up*p.y);
+}"""
+
+PRESETS["Claude - Mandelbrot Dive"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["zd = 0; tg = 0; hp = 0;"],
+    frame=BEAT + [
+        # dive deeper (faster on bass and kicks); at the float precision limit start
+        # over on the next target
+        "zd = zd + 0.0045 + 0.004*bass_att + 0.025*punch;",
+        "tg = if(above(zd, 7.6), tg + 1, tg);",
+        "tg = tg - 5*floor(tg/5);",
+        "zd = if(above(zd, 7.6), 0, zd);",
+        "hp = hp + 0.001 + 0.004*treb_att + 0.03*punch;",
+        "q1 = zd; q2 = tg; q3 = punch; q4 = hp; q5 = time*0.05;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp="""
+    // escape-time Mandelbrot, zooming into one of five famous spots
+    """ + SCREEN + """
+    float2 ctr = float2(-0.743643887, 0.131825904);
+    if (q2 > 0.5) ctr = float2(-0.7746806106, 0.1374168856);
+    if (q2 > 1.5) ctr = float2(-1.2507670, 0.0201240);
+    if (q2 > 2.5) ctr = float2(-0.1607013, 1.0375665);
+    if (q2 > 3.5) ctr = float2(0.2549870, 0.0005);
+    p *= 1 - 0.12*q3*exp(-dot(p, p)*6);
+    float sc = 2.6*exp(-q1);
+    float a = q5;
+    float2 c = ctr + sc*float2(p.x*cos(a) - p.y*sin(a), p.x*sin(a) + p.y*cos(a));
+    float2 z = float2(0, 0);
+    float n = 0;
+    float esc = 0;
+    for (int i = 0; i < 320; i++) {
+        z = float2(z.x*z.x - z.y*z.y, 2*z.x*z.y) + c;
+        if (dot(z, z) > 256) { esc = 1; break; }
+        n += 1;
+    }
+    float sn = n - log2(log2(dot(z, z))) + 4;
+    float3 col = 0.5 + 0.5*cos(6.2832*(sn*0.018 + q4 + float3(0.0, 0.15, 0.3)));
+    col *= 0.35 + 0.65*saturate(sn*0.05);
+    col = esc > 0.5 ? col : float3(0.0, 0.0, 0.0);
+    float fade = smoothstep(0, 0.35, q1)*smoothstep(7.6, 7.2, q1);
+    ret = col*fade*(1 + 0.5*q3);
+""",
+)
+
+PRESETS["Claude - Julia Morph"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["ja = 0; hp = 0;"],
+    frame=BEAT + [
+        "ja = ja + 0.003 + 0.004*mid_att + 0.03*punch;",
+        "hp = hp + 0.002 + 0.03*punch;",
+        "q1 = ja; q2 = 0.7885 + 0.012*(bass_att - 1); q3 = punch; q4 = hp; q5 = time*0.07;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp="""
+    // Julia set whose constant circles the Mandelbrot boundary with the music
+    """ + SCREEN + """
+    float a = q5;
+    float zm = 1.45 - 0.15*q3;
+    float2 z = zm*float2(p.x*cos(a) - p.y*sin(a), p.x*sin(a) + p.y*cos(a));
+    float2 c = q2*float2(cos(q1), sin(q1));
+    float n = 0;
+    float trap = 10;
+    for (int i = 0; i < 200; i++) {
+        z = float2(z.x*z.x - z.y*z.y, 2*z.x*z.y) + c;
+        trap = min(trap, abs(z.y));
+        if (dot(z, z) > 256) break;
+        n += 1;
+    }
+    float sn = n - log2(log2(max(dot(z, z), 1.0001))) + 4;
+    float3 col = 0.5 + 0.5*cos(6.2832*(sn*0.03 + q4 + float3(0.0, 0.1, 0.25)));
+    col *= saturate(sn*0.06);
+    col += float3(1.0, 0.8, 0.5)*exp(-trap*30)*0.6;
+    ret = col*(1 + 0.5*q3);
+""",
+)
+
+BRYCE_PRE = H21 + LOOKAT + """
+float vn(float2 x)
+{
+    float2 i = floor(x);
+    float2 f = frac(x);
+    f = f*f*(3 - 2*f);
+    return lerp(lerp(h21(i), h21(i + float2(1, 0)), f.x), lerp(h21(i + float2(0, 1)), h21(i + float2(1, 1)), f.x), f.y);
+}
+float mtn(float2 xz)
+{
+    // fractal ridges that rise away from the valley the camera flies along
+    float h = 0;
+    float a = 0.5;
+    float2 q = xz*0.025;
+    for (int i = 0; i < 5; i++) { h += a*(1 - abs(vn(q)*2 - 1)); q = q*2.03 + 7.1; a *= 0.5; }
+    return h*h*34*smoothstep(28, 70, abs(xz.x));
+}
+float3 sph(float k, float bounce)
+{
+    // sphere k: centre xyz and radius; one every 16 units along the valley
+    float side = h21(float2(k, 1)) > 0.5 ? 1 : -1;
+    float r = 1.6 + 2.2*h21(float2(k, 2));
+    float x = side*(4 + 10*h21(float2(k, 3)));
+    return float3(x, r + 0.3 + bounce*h21(float2(k, 4))*2.5, k*16);
+}
+float sphR(float k) { return 1.6 + 2.2*h21(float2(k, 2)); }
+float hitSph(float3 ro, float3 rd, float3 c, float r)
+{
+    float3 oc = ro - c;
+    float b = dot(oc, rd);
+    float h = b*b - dot(oc, oc) + r*r;
+    if (h < 0) return -1;
+    return -b - sqrt(h);
+}
+float3 skyCol(float3 rd, float3 sun)
+{
+    float3 col = lerp(float3(0.75, 0.82, 0.9), float3(0.12, 0.3, 0.7), saturate(rd.y*1.6));
+    col += float3(1.0, 0.8, 0.5)*pow(saturate(dot(rd, sun)), 300)*3 + float3(1.0, 0.6, 0.3)*pow(saturate(dot(rd, sun)), 8)*0.25;
+    // cloud layer
+    if (rd.y > 0) {
+        float2 cp = rd.xz/rd.y*2;
+        float cl = vn(cp*0.6 + 3.3)*0.6 + vn(cp*1.4)*0.3 + vn(cp*3.1)*0.1;
+        col = lerp(col, float3(1.0, 0.97, 0.95), smoothstep(0.5, 0.8, cl)*saturate(rd.y*4)*0.9);
+    }
+    return col;
+}
+"""
+
+PRESETS["Claude - Bryce World"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fz = 0;"],
+    frame=BEAT + [
+        "fz = fz + 0.06 + 0.05*bass_att + 0.2*punch;",
+        "q1 = fz; q2 = 4*sin(fz*0.02); q3 = punch; q4 = min(bass_att, 2); q5 = time;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=BRYCE_PRE,
+    comp="""
+    // surreal 90s 3D render: chrome spheres over a glossy checker plain, fractal
+    // mountains, a big sky; the spheres bounce with the bass
+    """ + SCREEN + """
+    float3 ro = float3(q2, 3.2 + 0.8*sin(q1*0.05), q1);
+    float3 ta = float3(4*sin((q1 + 12)*0.02), 3.5, q1 + 12);
+    float3 rd = camRay(ro, ta, -0.04*cos(q1*0.02), p, 1.2);
+    float3 sun = normalize(float3(-0.6, 0.35, 0.7));
+    float bounce = 0.3*q4 + 0.6*q3;
+    float3 col = float3(0, 0, 0);
+    float refl = 1;
+    for (int b = 0; b < 2; b++) {
+        float tBest = 1000;
+        float kind = 0;
+        float3 sc = float3(0, 0, 0);
+        float sr = 1;
+        // spheres near the ray's path
+        float k0 = floor(ro.z/16);
+        for (int s = -1; s < 7; s++) {
+            float k = k0 + s;
+            float3 c = sph(k, bounce);
+            float r = sphR(k);
+            float th = hitSph(ro, rd, c, r);
+            if (th > 0.001 && th < tBest) { tBest = th; kind = 1; sc = c; sr = r; }
+        }
+        // ground plane
+        if (rd.y < 0) { float tg = -ro.y/rd.y; if (tg < tBest) { tBest = tg; kind = 2; } }
+        // mountains (only rays that can reach them)
+        if (abs(rd.x) > 0.05 && rd.y < 0.35) {
+            float t = 20;
+            for (int m = 0; m < 70; m++) {
+                float3 pp = ro + rd*t;
+                float mh = mtn(pp.xz);
+                float dh = pp.y - mh;
+                if (dh < 0.01*t && mh > 0.2) { if (t < tBest) { tBest = t; kind = 3; } break; }
+                t += max(dh*0.45, 0.06*t);
+                if (t > 400) break;
+            }
+        }
+        float3 c = skyCol(rd, sun);
+        float3 pos = ro + rd*tBest;
+        float3 n = float3(0, 1, 0);
+        float mirror = 0;
+        if (kind > 0.5 && kind < 1.5) {
+            n = normalize(pos - sc);
+            c = float3(0.02, 0.02, 0.03) + float3(1, 0.9, 0.7)*pow(saturate(dot(reflect(rd, n), sun)), 60)*2;
+            mirror = 0.9;
+        } else if (kind > 1.5 && kind < 2.5) {
+            float ch = step(0.5, frac(pos.x*0.125))*1 + step(0.5, frac(pos.z*0.125));
+            ch = ch - 2*floor(ch*0.5);
+            float3 base = lerp(float3(0.85, 0.82, 0.75), float3(0.08, 0.1, 0.25), ch);
+            // sphere shadows on the floor
+            float sh = 1;
+            float k0s = floor(pos.z/16);
+            for (int s = -1; s < 2; s++) {
+                float k = k0s + s;
+                if (hitSph(pos + n*0.01, sun, sph(k, bounce), sphR(k)) > 0) sh = 0.35;
+            }
+            c = base*(0.3 + 0.7*sh*saturate(dot(n, sun)));
+            mirror = 0.35;
+        } else if (kind > 2.5) {
+            float2 e = float2(0.3, 0);
+            n = normalize(float3(mtn(pos.xz - e.xy) - mtn(pos.xz + e.xy), 2*e.x, mtn(pos.xz - e.yx) - mtn(pos.xz + e.yx)));
+            float3 rock = lerp(float3(0.55, 0.35, 0.25), float3(0.75, 0.6, 0.45), vn(pos.xz*0.3));
+            rock = lerp(rock, float3(0.95, 0.95, 1.0), smoothstep(16, 22, pos.y + 4*vn(pos.xz*0.1))*smoothstep(0.5, 0.8, n.y));
+            c = rock*(0.25 + 0.85*saturate(dot(n, sun)));
+        }
+        if (kind > 0.5) c = lerp(c, float3(0.75, 0.82, 0.9), 1 - exp(-tBest*0.004));
+        col += refl*(1 - mirror)*c;
+        refl *= mirror;
+        if (mirror < 0.01) break;
+        ro = pos + n*0.01;
+        rd = reflect(rd, n);
+    }
+    ret = 1 - exp(-col*1.3*(1 + 0.25*q3));
+""",
+)
+
+CATHEDRAL_PRE = H21 + LOOKAT + """
+// gothic nave along z: clustered pillars every 4 units at x = +-4, pointed arcade
+// arches, a pointed rib vault (apex ~16), aisles to x = +-8 with stained glass
+float cath(float3 p)
+{
+    float ax = abs(p.x);
+    float zl = p.z - 4*floor(p.z/4 + 0.5);
+    float zc = 2 - abs(zl);
+    float d = p.y;
+    d = min(d, 8 - ax);
+    d = min(d, max(9 - p.y, 4.3 - ax));
+    // nave vault: solid above y = 10 outside the pointed arch
+    float L = length(float2(ax + 3, p.y - 10));
+    d = min(d, max(L - 7, 10 - p.y));
+    // wall above the arcade, pierced by pointed arches between the pillars
+    float L2 = length(float2(abs(zl) + 1, p.y - 6));
+    d = min(d, max(abs(ax - 4) - 0.35, max(L2 - 3, 6 - p.y)));
+    // clustered pillars
+    float2 cp = float2(ax - 4, zc);
+    float pil = length(cp) - 0.42;
+    pil = min(pil, length(cp - float2(0.42, 0)) - 0.17);
+    pil = min(pil, length(cp + float2(0.42, 0)) - 0.17);
+    pil = min(pil, length(cp - float2(0, 0.42)) - 0.17);
+    pil = min(pil, max(length(cp) - 0.62, p.y - 0.6));
+    d = min(d, pil);
+    // transverse ribs over the nave, springing from the pillars
+    d = min(d, max(length(float2(L - 7, zc)) - 0.2, 9.6 - p.y));
+    // diagonal ribs crossing each bay
+    float dg = abs(abs(p.x) - abs(zl)*2);
+    d = min(d, max(length(float2(L - 7, dg*0.45)) - 0.16, 9.6 - p.y));
+    return d;
+}
+float3 glass(float2 w)
+{
+    // stained glass: leaded cells in deep colours
+    float2 cell = floor(w*float2(5, 4));
+    float k = h21(cell + 17);
+    float3 c = k < 0.3 ? float3(0.1, 0.25, 1.0) : (k < 0.55 ? float3(0.9, 0.08, 0.1) : (k < 0.75 ? float3(1.0, 0.7, 0.1) : (k < 0.9 ? float3(0.1, 0.8, 0.3) : float3(0.6, 0.2, 0.9))));
+    float2 f = frac(w*float2(5, 4));
+    float lead = smoothstep(0.0, 0.08, min(min(f.x, 1 - f.x), min(f.y, 1 - f.y)));
+    return c*lead;
+}
+float win(float z, float y)
+{
+    // pointed lancet windows centred in each bay of the outer walls
+    float zl = z - 4*floor(z/4 + 0.5);
+    float body = step(abs(zl), 1.0)*step(2.0, y)*step(y, 6.5);
+    float top = step(6.5, y)*step(length(float2(abs(zl) + 1.0, y - 6.5)), 2.0);
+    return max(body, top);
+}
+"""
+
+PRESETS["Claude - Gothic Cathedral"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fz = 0;"],
+    frame=BEAT + [
+        "fz = fz + 0.035 + 0.03*bass_att + 0.12*punch;",
+        "look = pow(0.5 + 0.5*sin(time*0.09), 3);",
+        "q1 = fz; q2 = 1.6*sin(fz*0.05); q3 = punch; q4 = min(bass_att, 2); q5 = look; q6 = time;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=CATHEDRAL_PRE,
+    comp="""
+    // flying down the nave of a gothic cathedral; the stained glass and the light
+    // shafts through it swell with the music
+    """ + SCREEN + """
+    float3 ro = float3(q2, 3.2 + 1.2*q5, q1);
+    float3 ta = ro + float3(-q2*0.3 + 0.8*sin(q6*0.13), 0.6 + 7*q5, 6);
+    float3 rd = camRay(ro, ta, 0.05*sin(q6*0.11), p, 1.0);
+    float t = 0.1;
+    float hit = 0;
+    for (int i = 0; i < 120; i++) {
+        float d = cath(ro + rd*t);
+        if (d < 0.002*t) { hit = 1; break; }
+        t += d*0.9;
+        if (t > 90) break;
+    }
+    float glow = 0.8 + 0.5*q4 + 0.8*q3;
+    float3 L = normalize(float3(1, 0.55, 0.25));
+    float3 col = float3(0.02, 0.015, 0.03);
+    if (hit > 0.5) {
+        float3 pos = ro + rd*t;
+        float2 e = float2(0.01, 0);
+        float3 n = normalize(float3(cath(pos + e.xyy) - cath(pos - e.xyy), cath(pos + e.yxy) - cath(pos - e.yxy), cath(pos + e.yyx) - cath(pos - e.yyx)));
+        float ao = saturate(cath(pos + n*0.4)/0.4)*0.5 + saturate(cath(pos + n*1.2)/1.2)*0.5;
+        float3 stone = float3(0.55, 0.48, 0.38)*(0.75 + 0.25*h21(floor(pos.yz*float2(2, 1)) + floor(pos.x)));
+        // light: warm candle glow low down, coloured light from the windows
+        float side = pos.x > 0 ? 1 : -1;
+        float3 wl = lerp(float3(0.8, 0.75, 0.7), 0.5 + 0.5*cos(6.2832*(floor(pos.z/4 + 0.5)*0.13 + float3(0.6, 0.0, 0.3))), 0.15);
+        float3 light = float3(1.0, 0.6, 0.3)*0.35*exp(-pos.y*0.25) + wl*0.55*saturate(dot(n, float3(-side, 0.3, 0)) + 0.3)*glow + float3(0.25, 0.22, 0.3)*saturate(n.y*-1 + 0.2)*glow*0.6;
+        col = stone*light*(0.25 + 0.75*ao);
+        if (abs(abs(pos.x) - 8) < 0.02 && win(pos.z, pos.y) > 0.5)
+            col = glass(float2(pos.z*0.5 + 0.5, pos.y*0.45))*glow*1.3;
+        // floor: dark polished slabs reflecting a little
+        if (pos.y < 0.01) col = lerp(col, float3(0.05, 0.045, 0.05)*(0.6 + 0.4*step(0.5, frac(pos.x*0.5)*0.5 + frac(pos.z*0.5)*0.5)), 0.5);
+        col = lerp(col, float3(0.06, 0.05, 0.09), 1 - exp(-t*0.03));
+    }
+    // light shafts: sample the ray, see if sunlight through a window reaches the point
+    float tm = min(t, 40);
+    float3 shaft = float3(0, 0, 0);
+    for (int s = 0; s < 24; s++) {
+        float ts = tm*(s + 0.5 + 0.4*(h21(floor(uv*texsize.xy*0.5)) - 0.5))/24;
+        float3 sp = ro + rd*ts;
+        float k = (8 - sp.x)/L.x;
+        float3 wp = sp + L*k;
+        float w = win(wp.z, wp.y)*step(0, k);
+        shaft += w*(0.5 + 0.5*cos(6.2832*(floor(wp.z/4 + 0.5)*0.13 + float3(0.6, 0.0, 0.3))))*exp(-ts*0.04);
+    }
+    col += shaft*(tm/24)*0.05*glow;
+    ret = 1 - exp(-col*2.2);
+""",
+)
+
+PRESETS["Claude - Black Hole Infall"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fall = 0; orb = 0;"],
+    frame=BEAT + [
+        "fall = fall + 0.0007 + 0.0006*bass_att + 0.004*punch;",
+        "fall = if(above(fall, 1), 0, fall);",
+        "orb = orb + 0.002 + 0.006*fall;",
+        "q1 = fall; q2 = orb; q3 = punch; q4 = time; q5 = min(bass_att, 2);",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=H21 + LOOKAT + """
+float3 blackbody(float t)
+{
+    // t ~ 0..1.5: dull red -> orange -> white -> blue-white
+    return saturate(float3(1.6*t, 1.6*t*t, 1.2*t*t*t) + float3(0, 0, 0.15*t));
+}
+float3 stars(float3 d)
+{
+    float3 a = abs(d);
+    float2 sp = a.x > a.y ? (a.x > a.z ? d.yz/a.x : d.xy/a.z) : (a.y > a.z ? d.xz/a.y : d.xy/a.z);
+    float2 g = sp*120;
+    float2 c = floor(g);
+    float k = h21(c + floor(d.x*3) + floor(d.y*3)*7 + floor(d.z*3)*13);
+    float2 o = float2(h21(c + 5.1), h21(c + 9.3)) - frac(g);
+    float s = step(0.92, k)*exp(-dot(o, o)*60)*(k - 0.9)*12;
+    float band = exp(-abs(d.y + 0.25*d.x)*6);
+    return float3(0.9, 0.9, 1.0)*s + float3(0.25, 0.2, 0.3)*band*0.25;
+}
+""",
+    comp="""
+    // falling towards a black hole: light bends around it, the accretion disk
+    // wraps over and under the shadow, the approaching side blazes brighter
+    """ + SCREEN + """
+    float f = q1;
+    float rc = 26 - 21*pow(f, 0.7);
+    float an = q2;
+    float3 ro = float3(rc*cos(an), rc*(0.18 - 0.14*f) + 0.6, rc*sin(an));
+    float3 rd = camRay(ro, float3(0, 0, 0), 0.25*sin(q4*0.05) + f*0.5, p, 1.1);
+    float3 pos = ro;
+    float3 v = rd;
+    float3 hv = cross(pos, v);
+    float h2 = dot(hv, hv);
+    float3 col = float3(0, 0, 0);
+    float trans = 1;
+    float esc = 0;
+    for (int i = 0; i < 180; i++) {
+        float r = length(pos);
+        float dt = clamp(0.06*r, 0.02, 1.5);
+        float3 prev = pos;
+        v += -1.5*h2*pos/pow(r, 5)*dt;
+        pos += v*dt;
+        if (prev.y*pos.y < 0) {
+            float3 hp = lerp(prev, pos, prev.y/(prev.y - pos.y));
+            float rr = length(hp.xz);
+            if (rr > 2.6 && rr < 14) {
+                float ph = atan2(hp.z, hp.x);
+                float om = 2.2*pow(rr, -1.5);
+                float sw = 0.55 + 0.45*sin(ph*3 + 10*log(rr) - q4*om*6);
+                sw *= 0.6 + 0.4*sin(ph*7 - 18*log(rr) - q4*om*9 + 1.3);
+                float temp = pow(2.6/rr, 0.75)*(1.1 + 0.25*q5 + 0.6*q3*exp(-(rr - 2.6)));
+                float3 tang = normalize(float3(-hp.z, 0, hp.x));
+                float dop = 1 + 0.65*dot(tang, -normalize(v))*sqrt(2.6/rr);
+                float a = saturate((rr - 2.6)*3)*saturate((14 - rr)*0.4)*(0.55 + 0.45*sw);
+                col += trans*blackbody(temp*dop)*a*min(pow(dop, 3), 3)*0.8;
+                trans *= 1 - a*0.85;
+            }
+        }
+        if (r < 1.0) break;
+        if (r > 60) { esc = 1; break; }
+    }
+    if (esc > 0.5) col += trans*stars(normalize(v));
+    // the thin photon ring at the shadow's edge
+    float fade = smoothstep(0, 0.04, f)*smoothstep(1, 0.95, f);
+    ret = (1 - exp(-col*1.0))*fade;
+""",
+)
+
+MENGER_PRE = H21 + LOOKAT + """
+float mbox(float3 p, float3 b) { float3 q = abs(p) - b; return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0); }
+float2 menger(float3 p, float tw)
+{
+    // infinite KIFS sponge: a solid lattice carved by Menger crosses at five scales;
+    // the deeper scales twist a little (tw) like a kaleidoscopic IFS. y = deepest cut
+    float d = -100;
+    float s = 1;
+    float trap = 0;
+    for (int m = 0; m < 5; m++) {
+        float3 a = (p*s - 2*floor(p*s*0.5)) - 1;
+        if (m > 1) {
+            // twist each small cell about its own centre (keeps the main shafts open)
+            float cs = cos(tw*(m - 1)), sn = sin(tw*(m - 1));
+            a = float3(a.x*cs - a.y*sn, a.x*sn + a.y*cs, a.z);
+        }
+        s *= 3;
+        float3 r = abs(1 - 3*abs(a));
+        float da = max(r.x, r.y);
+        float db = max(r.y, r.z);
+        float dc = max(r.z, r.x);
+        float c = (min(da, min(db, dc)) - 1)/s;
+        if (c > d) { d = c; trap = m; }
+    }
+    return float2(d, trap);
+}
+float scene(float3 p, float tw) { return menger(p*0.125, tw).x*8; }
+"""
+
+PRESETS["Claude - KIFS Megastructure"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fz = 0; tw = 0;"],
+    frame=BEAT + [
+        "fz = fz + 0.05 + 0.05*bass_att + 0.18*punch;",
+        "tw = tw*0.97 + 0.03*(0.03*sin(time*0.07) + 0.02*(mid_att - 1));",
+        "q1 = fz; q2 = tw; q3 = punch; q4 = time; q5 = min(bass_att, 2);",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=MENGER_PRE,
+    comp="""
+    // flying down the main shaft of an endless Menger/KIFS megastructure
+    """ + SCREEN + """
+    float3 ro = float3(8 + 0.9*sin(q1*0.07), 8 + 0.9*cos(q1*0.05), q1);
+    float3 ta = ro + float3(1.5*sin(q4*0.06), 1.2*sin(q4*0.045 + 1) + 0.6, 4);
+    float3 rd = camRay(ro, ta, 0.4*sin(q4*0.03), p, 0.9);
+    float t = 0.05;
+    float hit = 0;
+    float it = 0;
+    for (int i = 0; i < 130; i++) {
+        float d = scene(ro + rd*t, q2);
+        if (d < 0.0015*t) { hit = 1; break; }
+        t += d;
+        it += 1;
+        if (t > 80) break;
+    }
+    float3 fogc = float3(0.015, 0.01, 0.02);
+    float3 col = fogc;
+    if (hit > 0.5) {
+        float3 pos = ro + rd*t;
+        float2 e = float2(0.002*t + 0.001, 0);
+        float3 n = normalize(float3(scene(pos + e.xyy, q2) - scene(pos - e.xyy, q2), scene(pos + e.yxy, q2) - scene(pos - e.yxy, q2), scene(pos + e.yyx, q2) - scene(pos - e.yyx, q2)));
+        float trap = menger(pos*0.125, q2).y;
+        float ao = saturate(scene(pos + n*0.25, q2)/0.25)*0.4 + saturate(scene(pos + n*0.9, q2)/0.9)*0.6;
+        float3 L = normalize(float3(0.5, 0.8, -0.3));
+        float dif = saturate(dot(n, L))*0.8 + 0.25 + 0.3*saturate(dot(n, -rd));
+        float3 base = float3(0.62, 0.66, 0.64);
+        col = base*dif*(0.3 + 0.7*ao)*(1 - it/200);
+        // magenta and green light bleeding out of the deepest holes
+        float3 acc = h21(floor(pos.xy*0.125) + floor(pos.z*0.125)*3.7) > 0.5 ? float3(1.0, 0.1, 0.7) : float3(0.2, 1.0, 0.4);
+        float fine = step(3.5, trap);
+        col += acc*fine*(1 - ao)*(0.04 + 0.25*q3)*exp(-t*0.08);
+        col = lerp(col, fogc, 1 - exp(-t*0.035));
+    }
+    ret = 1 - exp(-col*1.7);
+""",
+)
+
+
 for _name, _spec in PRESETS.items():
     if _name.startswith("Classic - "):
         classic_react(_spec)
