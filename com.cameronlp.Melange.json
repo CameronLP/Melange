@@ -68,6 +68,11 @@
                 {
                     "type" : "file",
                     "path" : "flatpak/pack_presets.py"
+                },
+                {
+                    "type" : "dir",
+                    "path" : "presets",
+                    "dest" : "Melange"
                 }
             ]
         },

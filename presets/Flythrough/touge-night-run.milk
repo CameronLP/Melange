@@ -1,0 +1,344 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=0.980000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=S = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=S = S + 0.55 + 0.45*bass_att + 1.5*punch;
+per_frame_6=cv = -22*0.000121*sin(S*0.011) - 10*0.000729*sin(S*0.027 + 1) - 4*0.003969*sin(S*0.063 + 2);
+per_frame_7=q1 = S; q2 = -1.6 + 0.3*sin(time*0.5); q3 = cv*8; q4 = cv*6;
+per_frame_8=q5 = 18 + 7*sin(time*0.21) - 5*punch; q6 = 0.6*sin(time*0.6); q7 = 600 - ((time/30) - floor(time/30))*2100; q8 = punch;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    ret = 0;
+warp_4=`}
+comp_1=`float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7)))*43758.5453); }
+comp_2=`float roadX(float s) { return 22*sin(s*0.011) + 10*sin(s*0.027 + 1) + 4*sin(s*0.063 + 2); }
+comp_3=`float roadDX(float s) { return 0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.252*cos(s*0.063 + 2); }
+comp_4=`float wallZ(float target, float side, float px, float S, float sl, float yaw, float lane0)
+comp_5=`{
+comp_6=`    float zw = 50;
+comp_7=`    for (int k = 0; k < 4; k++) {
+comp_8=`        float relw = roadX(S + zw) - roadX(S) - zw*sl + zw*yaw;
+comp_9=`        zw = (side*target - lane0 + relw)/px;
+comp_10=`    }
+comp_11=`    return zw;
+comp_12=`}
+comp_13=`float3 lightDot(float2 p, float2 lp, float r) { return r*r/(dot(p - lp, p - lp) + r*r); }
+comp_14=`
+comp_15=`shader_body
+comp_16=`{
+comp_17=`    // downhill mountain pass at night: only headlights, guardrails and a rival to chase
+comp_18=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+comp_19=`    float roll = q4;
+comp_20=`    p = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+comp_21=`    float S = q1, lane0 = q2, yaw = q3;
+comp_22=`    float camH = 1.15, hy = 0.08, dz = hy - p.y;
+comp_23=`    float sl = roadDX(S);
+comp_24=`    float head = atan(sl) + yaw;
+comp_25=`    float zr = q5, xr = lane0 + q6, zon = q7;
+comp_26=`    // sky: stars and far ridges
+comp_27=`    float3 col = lerp(float3(0.04, 0.05, 0.1), float3(0.0, 0.0, 0.02), saturate((p.y - hy)*3));
+comp_28=`    col += step(0.997, hash(floor((p + float2(head, 0))*300)))*0.6*saturate((p.y - hy)*8);
+comp_29=`    float rx = p.x + head*0.9;
+comp_30=`    float ridge = hy + 0.05 + 0.04*sin(rx*5 + 1) + 0.02*sin(rx*13 + 2) + 0.008*sin(rx*37);
+comp_31=`    col = lerp(col, float3(0.01, 0.012, 0.02), step(p.y, ridge));
+comp_32=`    float zs = 100000;
+comp_33=`    float zg = (dz > 0) ? camH/dz : 100000;
+comp_34=`    float side;
+comp_35=`    if (dz > 0) {
+comp_36=`        float rel0 = roadX(S + zg) - roadX(S) - zg*sl + zg*yaw;
+comp_37=`        side = (p.x*zg - rel0 + lane0 > 0) ? 1 : -1;
+comp_38=`    } else {
+comp_39=`        float rel0 = roadX(S + 80) - roadX(S) - 80*sl + 80*yaw;
+comp_40=`        side = (p.x*80 - rel0 + lane0 > 0) ? 1 : -1;
+comp_41=`    }
+comp_42=`    // tree walls either side, tall enough to rise above the horizon
+comp_43=`    float zt = wallZ(7.5, side, p.x, S, sl, yaw, lane0);
+comp_44=`    float ht = camH - dz*zt;
+comp_45=`    float st = S + zt;
+comp_46=`    float treeH = 8 + 6*tex2D(sampler_noise_hq, frac(float2(st*0.004, side*0.3 + 0.5))).x + 2*tex2D(sampler_noise_hq, frac(float2(st*0.03, side*0.3))).x;
+comp_47=`    if (zt > 0 && zt < zg && ht > 0 && ht < treeH) {
+comp_48=`        zs = zt;
+comp_49=`        float leaf = tex2D(sampler_noise_hq, frac(float2(st*0.15, ht*0.2))).x;
+comp_50=`        float beam = exp(-zt*0.05)*0.5 + exp(-abs(zt - zr - 14)*0.1)*0.3*step(zr, zt);
+comp_51=`        col = float3(0.01, 0.025, 0.015)*(0.4 + leaf) + float3(0.25, 0.35, 0.2)*beam*leaf*0.4;
+comp_52=`    } else if (dz > 0) {
+comp_53=`        float z = zg;
+comp_54=`        float s = S + z;
+comp_55=`        float rel = roadX(s) - roadX(S) - z*sl + z*yaw;
+comp_56=`        float wx = p.x*z - rel + lane0;
+comp_57=`        float zw = wallZ(3.9, side, p.x, S, sl, yaw, lane0);
+comp_58=`        float hw = camH - dz*zw;
+comp_59=`        // headlight beams: ours, the rival's (ahead of it) and the oncoming car's
+comp_60=`        float myBeam = exp(-z*0.03)*exp(-pow((wx - lane0)/(1.5 + z*0.18), 2));
+comp_61=`        float rBeam = step(zr, z)*exp(-pow((z - zr - 14)/16, 2))*exp(-pow((wx - xr)/2.5, 2));
+comp_62=`        float oBeam = step(2, zon)*step(z, zon)*exp(-pow((zon - z - 14)/16, 2))*exp(-pow((wx - 1.6)/2.5, 2));
+comp_63=`        float light = 0.05 + 1.3*myBeam + 0.9*rBeam + 1.2*oBeam;
+comp_64=`        if (abs(wx) > 3.9 && zw > 0 && zw < z && hw < 0.8) {
+comp_65=`            // guardrail: rail band, posts, orange reflectors
+comp_66=`            zs = zw;
+comp_67=`            float sw = S + zw;
+comp_68=`            float lw = 0.05 + 1.3*exp(-zw*0.03)*0.6;
+comp_69=`            float rail = step(0.45, hw);
+comp_70=`            float post = step(frac(sw/2.5), 0.08);
+comp_71=`            col = float3(0.5, 0.52, 0.55)*lw*max(rail, post*0.6) + float3(1, 0.5, 0.1)*step(abs(hw - 0.6), 0.05)*step(frac(sw/10), 0.04)*(0.5 + 2*lw);
+comp_72=`        } else if (abs(wx) > 3.9) {
+comp_73=`            zs = z;
+comp_74=`            col = float3(0.015, 0.02, 0.012)*light*(0.5 + tex2D(sampler_noise_hq, frac(float2(wx*0.2, s*0.1))).x);
+comp_75=`        } else {
+comp_76=`            zs = z;
+comp_77=`            float aw = abs(wx);
+comp_78=`            col = float3(0.12, 0.12, 0.13)*(0.6 + 0.6*tex2D(sampler_noise_hq, frac(float2(wx*0.4, s*0.08))).x)*light;
+comp_79=`            float yel = (1 - smoothstep(0.04, 0.07, abs(aw - 0.12)));
+comp_80=`            float edge = (1 - smoothstep(0.06, 0.1, abs(aw - 3.25)));
+comp_81=`            col += float3(1, 0.75, 0.1)*yel*(0.1 + light) + float3(0.9, 0.9, 0.85)*edge*(0.05 + 0.8*light);
+comp_82=`        }
+comp_83=`    }
+comp_84=`    // the rival: body, tail lights (brake on the beat), headlight spill
+comp_85=`    if (zr > 2 && zr < zs) {
+comp_86=`        float sc = S + zr;
+comp_87=`        float rc = roadX(sc) - roadX(S) - zr*sl + zr*yaw;
+comp_88=`        float cx0 = (xr + rc - lane0)/zr;
+comp_89=`        if (abs(p.x - cx0) < 0.85/zr && p.y > hy - camH/zr && p.y < hy - (camH - 1.25)/zr) {
+comp_90=`            col = float3(0.85, 0.86, 0.9)*(0.08 + 0.5*exp(-zr*0.03));
+comp_91=`        }
+comp_92=`        float ly = hy - (camH - 0.75)/zr;
+comp_93=`        float r = 0.12/zr;
+comp_94=`        col += float3(1, 0.06, 0.03)*(1 + 2*q8)*(lightDot(p, float2(cx0 - 0.6/zr, ly), r) + lightDot(p, float2(cx0 + 0.6/zr, ly), r))*0.7;
+comp_95=`    }
+comp_96=`    // occasional oncoming car: blinding headlights in the other lane
+comp_97=`    if (zon > 2 && zon < zs + 5) {
+comp_98=`        float sc = S + zon;
+comp_99=`        float rc = roadX(sc) - roadX(S) - zon*sl + zon*yaw;
+comp_100=`        float cx0 = (1.6 + rc - lane0)/zon;
+comp_101=`        float ly = hy - (camH - 0.7)/zon;
+comp_102=`        float r = 0.35/zon;
+comp_103=`        col += float3(1, 0.97, 0.9)*(lightDot(p, float2(cx0 - 0.6/zon, ly), r) + lightDot(p, float2(cx0 + 0.6/zon, ly), r))*1.2;
+comp_104=`    }
+comp_105=`    ret = 1 - exp(-col*1.8);
+comp_106=`}

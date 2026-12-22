@@ -1,0 +1,419 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=0.980000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=th = 0; sim = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=th = th + 0.0009 + 0.0015*bass_att + 0.004*punch;
+per_frame_6=dive = pow(0.5 + 0.5*sin(th*0.9 - 1), 3);
+per_frame_7=rc = 34 - 13*dive + 4*sin(th*0.5);
+per_frame_8=camx = rc*cos(th); camz = rc*sin(th); camy = 9 + 5*sin(th*0.37) - 7*dive;
+per_frame_9=q1 = camx; q2 = camy; q3 = camz;
+per_frame_10=la = th + 0.7 + 0.25*sin(th*0.3);
+per_frame_11=tx = 20*cos(la)*(0.45 + 0.4*dive); tz = 20*sin(la)*(0.45 + 0.4*dive); ty = -1*dive;
+per_frame_12=q4 = tx - camx; q5 = ty - camy; q6 = tz - camz;
+per_frame_13=gth = th + 0.22; grc = rc - 7;
+per_frame_14=q10 = grc*cos(gth); q11 = camy - 3 + 0.3*sin(time*0.2); q12 = grc*sin(gth);
+per_frame_15=q13 = -sin(gth); q14 = 0; q15 = cos(gth);
+per_frame_16=sim = sim + 0.003 + 0.003*bass_att; q7 = sim;
+per_frame_17=q16 = time*0.05; q8 = punch; q9 = min(bass_att, 2);
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    ret = 0;
+warp_4=`}
+comp_1=`float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7)))*43758.5453); }
+comp_2=`float hash3(float3 p) { return hash(float2(dot(p, float3(1, 57, 113)), dot(p, float3(7, 13, 151)))); }
+comp_3=`float sph(float3 ro, float3 rd, float3 c, float r)
+comp_4=`{
+comp_5=`    float3 oc = ro - c;
+comp_6=`    float b = dot(oc, rd);
+comp_7=`    float h = b*b - dot(oc, oc) + r*r;
+comp_8=`    if (h < 0) return -1;
+comp_9=`    return -b - sqrt(h);
+comp_10=`}
+comp_11=`float h33(float3 p)
+comp_12=`{
+comp_13=`    p = frac(p*0.1031);
+comp_14=`    p += dot(p, p.yzx + 33.33);
+comp_15=`    return frac((p.x + p.y)*p.z);
+comp_16=`}
+comp_17=`float3 stars(float3 rd)
+comp_18=`{
+comp_19=`    // two layers of stars (fine + sparse bright), a dusty galactic band from 3D noise
+comp_20=`    float3 col = 0;
+comp_21=`    for (int l = 0; l < 2; l++) {
+comp_22=`        float sc = l == 0 ? 420 : 160;
+comp_23=`        float3 g = rd*sc;
+comp_24=`        float3 cell = floor(g);
+comp_25=`        float hh = h33(cell + l*17);
+comp_26=`        float3 j = float3(h33(cell + 3.1), h33(cell + 5.7), h33(cell + 9.3))*0.6 + 0.2;
+comp_27=`        float d = length(frac(g) - j);
+comp_28=`        float on = step(l == 0 ? 0.985 : 0.993, hh);
+comp_29=`        float br = on*(0.3 + 0.7*h33(cell + 1.7))*saturate(1 - d*(l == 0 ? 2.2 : 1.6));
+comp_30=`        float3 tint = lerp(float3(1.0, 0.8, 0.6), float3(0.7, 0.8, 1.0), h33(cell + 2.9));
+comp_31=`        col += tint*br*(l == 0 ? 1.2 : 2.5);
+comp_32=`    }
+comp_33=`    float bandd = abs(dot(rd, normalize(float3(0.25, 1, 0.1))));
+comp_34=`    float band = exp(-bandd*bandd*14);
+comp_35=`    float n = tex3D(sampler_noisevol_hq, frac(rd*0.45 + 0.1)).x*0.7 + tex3D(sampler_noisevol_hq, frac(rd*1.1 + 0.4)).x*0.3;
+comp_36=`    col += band*(float3(0.05, 0.04, 0.07)*(0.4 + n) + float3(0.06, 0.045, 0.03)*smoothstep(0.55, 0.8, n));
+comp_37=`    col *= 1 - band*smoothstep(0.55, 0.7, tex3D(sampler_noisevol_hq, frac(rd*0.8 + 0.7)).x)*0.7;
+comp_38=`    return col;
+comp_39=`}
+comp_40=`float ell(float3 ro, float3 rd, float3 c, float3 f, float3 s, float3 u, float3 erad)
+comp_41=`{
+comp_42=`    float3 o = ro - c;
+comp_43=`    float3 oo = float3(dot(o, f), dot(o, s), dot(o, u))/erad;
+comp_44=`    float3 dd = float3(dot(rd, f), dot(rd, s), dot(rd, u))/erad;
+comp_45=`    float a = dot(dd, dd);
+comp_46=`    float b = dot(oo, dd);
+comp_47=`    float h = b*b - a*(dot(oo, oo) - 1);
+comp_48=`    if (h < 0) return -1;
+comp_49=`    return (-b - sqrt(h))/a;
+comp_50=`}
+comp_51=`float glow(float3 ro, float3 rd, float3 pt, float k)
+comp_52=`{
+comp_53=`    float3 v = pt - ro;
+comp_54=`    float along = dot(v, rd);
+comp_55=`    float d = length(v - rd*max(along, 0));
+comp_56=`    return step(0, along)*k/(d*d + k*0.05);
+comp_57=`}
+comp_58=`float3 shipPos(float fi) { float R = 9 + 2.5*fi; float an = q7*(1.2 + 0.2*fi) + fi*1.256; return float3(R*cos(an), 1.5*sin(fi*2 + q7*0.3), R*sin(an)); }
+comp_59=`float3 shipDir(float fi) { float an = q7*(1.2 + 0.2*fi) + fi*1.256; return float3(-sin(an), 0, cos(an)); }
+comp_60=`
+comp_61=`shader_body
+comp_62=`{
+comp_63=`    float3 ro = float3(q1, q2, q3);
+comp_64=`    float3 fw = normalize(float3(q4, q5, q6));
+comp_65=`    float3 rt = normalize(cross(float3(0, 1, 0), fw));
+comp_66=`    float3 up = cross(fw, rt);
+comp_67=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+comp_68=`    float3 rd = normalize(fw*1.2 + rt*p.x + up*p.y);
+comp_69=`
+comp_70=`    float tmin = 100000;
+comp_71=`    float kind = 0;          // 0 sky, 1 star, 2 gas giant, 3 ring, 4 GSV, 5 small ship
+comp_72=`    float3 sc = 0, sf = float3(1, 0, 0), srad = 1;
+comp_73=`    // the star
+comp_74=`    float t = sph(ro, rd, float3(0, 0, 0), 1.5);
+comp_75=`    if (t > 0) { tmin = t; kind = 1; }
+comp_76=`    // gas giant outside the ring
+comp_77=`    float3 gc = float3(-60, 14, -45);
+comp_78=`    t = sph(ro, rd, gc, 13);
+comp_79=`    if (t > 0 && t < tmin) { tmin = t; kind = 2; }
+comp_80=`    // the Orbital: a ring of radius 20, 2.6 wide
+comp_81=`    float Ro = 20, W = 2.2;
+comp_82=`    float a = dot(rd.xz, rd.xz), b = dot(ro.xz, rd.xz), c0 = dot(ro.xz, ro.xz) - Ro*Ro;
+comp_83=`    float h = b*b - a*c0;
+comp_84=`    if (h > 0) {
+comp_85=`        float sq = sqrt(h);
+comp_86=`        float t1 = (-b - sq)/a, t2 = (-b + sq)/a;
+comp_87=`        float tr = -1;
+comp_88=`        if (t1 > 0 && abs(ro.y + rd.y*t1) < W) tr = t1;
+comp_89=`        else if (t2 > 0 && abs(ro.y + rd.y*t2) < W) tr = t2;
+comp_90=`        if (tr > 0 && tr < tmin) { tmin = tr; kind = 3; }
+comp_91=`    }
+comp_92=`    // the big escort ship (GSV) flying alongside
+comp_93=`    float3 gf = normalize(float3(q13, q14, q15));
+comp_94=`    float3 gs = normalize(cross(float3(0, 1, 0), gf));
+comp_95=`    float3 gu = cross(gf, gs);
+comp_96=`    float3 gp = float3(q10, q11, q12);
+comp_97=`    t = ell(ro, rd, gp, gf, gs, gu, float3(3.0, 0.3, 0.22));
+comp_98=`    if (t > 0 && t < tmin) { tmin = t; kind = 4; sc = gp; sf = gf; srad = float3(3.0, 0.3, 0.22); }
+comp_99=`    // small craft overtaking
+comp_100=`    for (int i = 0; i < 5; i++) {
+comp_101=`        float fi = i;
+comp_102=`        float3 c = shipPos(fi);
+comp_103=`        float3 f = shipDir(fi);
+comp_104=`        float3 s = normalize(cross(float3(0, 1, 0), f));
+comp_105=`        t = ell(ro, rd, c, f, s, cross(f, s), float3(0.45, 0.07, 0.05));
+comp_106=`        if (t > 0 && t < tmin) { tmin = t; kind = 5; sc = c; sf = f; srad = float3(0.45, 0.07, 0.05); }
+comp_107=`    }
+comp_108=`
+comp_109=`    float3 col = stars(rd);
+comp_110=`    float3 hp = ro + rd*tmin;
+comp_111=`    float3 L = normalize(-hp);
+comp_112=`    if (kind == 1) {
+comp_113=`        col = float3(1.0, 0.85, 0.6)*(2 + tex2D(sampler_noise_hq, frac(normalize(hp).xz*2 + time*0.01)).x);
+comp_114=`    } else if (kind == 2) {
+comp_115=`        float3 n = normalize(hp - gc);
+comp_116=`        float bands = 0.5 + 0.5*sin(n.y*14 + tex3D(sampler_noisevol_hq, frac(n*float3(0.3, 1.2, 0.3) + 0.2)).x*3.5);
+comp_117=`        col = lerp(float3(0.55, 0.35, 0.25), float3(0.9, 0.8, 0.65), bands)*(0.02 + saturate(dot(n, L)));
+comp_118=`    } else if (kind == 3) {
+comp_119=`        float rang = atan2(hp.z, hp.x);
+comp_120=`        float3 radial = normalize(float3(hp.x, 0, hp.z));
+comp_121=`        float e = abs(hp.y)/W;
+comp_122=`        float2 tc = float2((rang - q7*0.05)/6.2832*10, hp.y/W*0.25 + 0.5);
+comp_123=`        if (dot(rd, radial) > 0) {
+comp_124=`            // inner, habitable face
+comp_125=`            float n1 = tex2D(sampler_noise_hq, frac(tc*0.35)).x*0.65 + tex2D(sampler_noise_hq, frac(tc*1.1)).x*0.35;
+comp_126=`            float land = smoothstep(0.5, 0.56, n1);
+comp_127=`            float3 ground = lerp(float3(0.03, 0.1, 0.32), lerp(float3(0.18, 0.36, 0.1), float3(0.45, 0.38, 0.25), smoothstep(0.6, 0.7, n1)), land);
+comp_128=`            float clouds = smoothstep(0.55, 0.8, tex2D(sampler_noise_hq, frac(tc*0.5 + float2(time*0.004, 0.3))).x*0.7 + tex2D(sampler_noise_hq, frac(tc*1.4)).x*0.3);
+comp_129=`            float day = smoothstep(-0.75, -0.35, cos(rang - q16));
+comp_130=`            col = lerp(ground, float3(1, 1, 1), clouds*0.8)*(0.04 + 1.1*day);
+comp_131=`            col += float3(1.0, 0.75, 0.4)*step(0.95, hash(floor(tc*60)))*land*(1 - day)*(1 - clouds)*1.5;
+comp_132=`            col = lerp(col, float3(0.45, 0.65, 1.0)*0.35, (1 - exp(-tmin*0.012))*day);
+comp_133=`        } else {
+comp_134=`            // outer hull: dark panels with blinking lights
+comp_135=`            float2 g = frac(tc*float2(8, 4));
+comp_136=`            col = float3(0.05, 0.05, 0.06)*(0.6 + 0.4*step(0.08, g.x)*step(0.08, g.y));
+comp_137=`            col += float3(1, 0.3, 0.2)*step(0.995, hash(floor(tc*60)))*step(0.7, frac(time*0.7 + hash(floor(tc*60))))*0.6;
+comp_138=`        }
+comp_139=`        col = lerp(col, float3(0.5, 0.6, 0.7)*(0.2 + 0.8*saturate(dot(-radial, L))), smoothstep(0.92, 0.96, e));
+comp_140=`        col += float3(0.3, 0.6, 1.0)*exp(-abs(e - 0.96)*120)*0.8;
+comp_141=`    } else if (kind >= 4) {
+comp_142=`        float3 s = normalize(cross(float3(0, 1, 0), sf));
+comp_143=`        float3 u = cross(sf, s);
+comp_144=`        float3 o = hp - sc;
+comp_145=`        float3 l = float3(dot(o, sf), dot(o, s), dot(o, u))/srad;
+comp_146=`        float3 n = normalize(sf*l.x/srad.x + s*l.y/srad.y + u*l.z/srad.z);
+comp_147=`        float dif = saturate(dot(n, L));
+comp_148=`        float spec = pow(saturate(dot(rd - 2*dot(rd, n)*n, L)), 30);
+comp_149=`        col = float3(0.55, 0.57, 0.62)*(0.05 + dif) + spec*0.8;
+comp_150=`        float win = step(0.75, frac(l.x*(kind == 4 ? 60 : 12)))*step(abs(l.z), 0.5)*step(0.4, hash(floor(float2(l.x*(kind == 4 ? 60 : 12), l.y*6))));
+comp_151=`        col += float3(1.0, 0.85, 0.6)*win*(kind == 4 ? 0.9 : 0.5);
+comp_152=`    }
+comp_153=`    // engine glow and short trails (drawn over everything behind them)
+comp_154=`    for (int k = 0; k < 5; k++) {
+comp_155=`        float fk = k;
+comp_156=`        float3 c = shipPos(fk);
+comp_157=`        float3 f = shipDir(fk);
+comp_158=`        for (int j = 0; j < 4; j++) {
+comp_159=`            float3 pt = c - f*(0.47 + j*0.35);
+comp_160=`            if (dot(pt - ro, rd) < tmin + 0.5) col += float3(0.4, 0.7, 1.0)*glow(ro, rd, pt, 0.0004*(1 - j*0.22))*(1 + q8);
+comp_161=`        }
+comp_162=`    }
+comp_163=`    for (int j = 0; j < 3; j++) {
+comp_164=`        float3 pt = gp - gf*(3.05 + j*0.6) + gu*0.05*(j - 1);
+comp_165=`        col += float3(0.5, 0.8, 1.0)*glow(ro, rd, pt, 0.002*(1 - j*0.25))*(1 + 0.5*q9);
+comp_166=`    }
+comp_167=`    // starlight bloom
+comp_168=`    float tb = max(-dot(ro, rd), 0);
+comp_169=`    float dmin = length(ro + rd*tb);
+comp_170=`    col += float3(1.0, 0.75, 0.45)*0.3/(dmin*dmin + 0.05)*((kind > 1 && tmin < tb) ? 0.1 : 1)*(0.8 + 0.3*q9);
+comp_171=`    ret = 1 - exp(-col*1.3);
+comp_172=`}
