@@ -7,13 +7,13 @@
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Next Preset</property>
-            <property name="action-name">win.next-preset</property>
+            <property name="accelerator">Right space</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Previous Preset</property>
-            <property name="action-name">win.previous-preset</property>
+            <property name="accelerator">Left</property>
           </object>
         </child>
         <child>
@@ -31,25 +31,25 @@
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Pause</property>
-            <property name="action-name">win.pause</property>
+            <property name="accelerator">p</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Lock Preset</property>
-            <property name="action-name">win.lock-preset</property>
+            <property name="accelerator">l</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Shuffle Presets</property>
-            <property name="action-name">win.shuffle-preset</property>
+            <property name="accelerator">s</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Toggle Favorite</property>
-            <property name="action-name">win.toggle-favorite</property>
+            <property name="accelerator">f</property>
           </object>
         </child>
         <child>
@@ -78,7 +78,7 @@
         <child>
           <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Show Queue</property>
-            <property name="action-name">win.show-queue</property>
+            <property name="accelerator">q</property>
           </object>
         </child>
         <child>

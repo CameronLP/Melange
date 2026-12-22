@@ -870,6 +870,14 @@ class MelangeWindow(Adw.ApplicationWindow):
 
         self.add_controller(escape_controller)
 
+        # Single-key shortcuts. CAPTURE so they still win over a focused
+        # button (Space would otherwise press it), but skipped while a text
+        # field has focus so typing in a search box enters letters.
+        bare_keys = Gtk.EventControllerKey()
+        bare_keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        bare_keys.connect("key-pressed", self.on_bare_key)
+        self.add_controller(bare_keys)
+
         # Scrolling over the visualizer changes preset. Attached to the
         # visualizer area only (not the whole window), so scrolling in
         # the sidebar's lists and settings scrolls them instead. CAPTURE
@@ -3108,6 +3116,36 @@ class MelangeWindow(Adw.ApplicationWindow):
             return True
 
         return False
+
+    BARE_KEY_ACTIONS = {
+        Gdk.KEY_Right: "win.next-preset",
+        Gdk.KEY_space: "win.next-preset",
+        Gdk.KEY_Left: "win.previous-preset",
+        Gdk.KEY_p: "win.pause",
+        Gdk.KEY_l: "win.lock-preset",
+        Gdk.KEY_s: "win.shuffle-preset",
+        Gdk.KEY_q: "win.show-queue",
+        Gdk.KEY_f: "win.toggle-favorite",
+    }
+
+    def on_bare_key(self, controller, keyval, keycode, state):
+
+        action = self.BARE_KEY_ACTIONS.get(keyval)
+
+        if action is None:
+            return False
+
+        modifiers = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK
+                     | Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.SHIFT_MASK)
+
+        if state & modifiers:
+            return False
+
+        if isinstance(self.get_focus(), Gtk.Editable):
+            return False
+
+        self.activate_action(action, None)
+        return True
 
     SCROLL_THROTTLE_SECONDS = 0.35
 
