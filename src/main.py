@@ -91,14 +91,14 @@ class MelangeApplication(Adw.Application):
         self.add_action(about_action)
 
         self.set_accels_for_action("app.quit", ["<Primary>q"])
+        # Bare-key shortcuts (arrows, space, p, l, s, q, f) are NOT app
+        # accelerators: those fire before the focused widget sees the key,
+        # so typing in a search box would trigger them instead of entering
+        # letters. MelangeWindow.on_bare_key handles them and steps aside
+        # while a text field has focus.
         self.set_accels_for_action("app.shortcuts", ["<Primary>question"])
-        self.set_accels_for_action("win.next-preset", ["Right", "space"])
-        self.set_accels_for_action("win.previous-preset", ["Left"])
         self.set_accels_for_action("win.toggle-fullscreen", ["F11"])
-        self.set_accels_for_action("win.pause", ["p"])
         self.set_accels_for_action("win.toggle-sidebar", ["F9"])
-        self.set_accels_for_action("win.lock-preset", ["l"])
-        self.set_accels_for_action("win.shuffle-preset", ["s"])
 
         # Previously only reachable via the hamburger menu/header
         # buttons - filled in on request. Picked to avoid colliding
@@ -109,11 +109,9 @@ class MelangeApplication(Adw.Application):
         # anything already bound.
         self.set_accels_for_action("win.load-preset", ["<Primary>o"])
         self.set_accels_for_action("win.browse-presets", ["<Primary>f"])
-        self.set_accels_for_action("win.show-queue", ["q"])
         self.set_accels_for_action("win.preferences", ["<Primary>comma"])
         self.set_accels_for_action("win.new-mirror-window", ["<Primary>m"])
         self.set_accels_for_action("win.close-all-mirrors", ["<Primary><Shift>m"])
-        self.set_accels_for_action("win.toggle-favorite", ["f"])
 
         # Filled in later, once these existed but had no shortcut yet -
         # "add keyboard shortcuts to more things that make sense".
