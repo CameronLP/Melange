@@ -78,17 +78,26 @@ A good beat detector:
 per_frame_init_1=lastbeat = 0; punch = 0;
 per_frame_1=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_2=lastbeat = if(isbeat, time, lastbeat);
-per_frame_3=punch = max(punch*0.88, isbeat);     // 1 on the kick, decays
+per_frame_3=punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);  // 1 on the kick, decays in real time
 per_frame_4=q2 = punch;
 ```
 Anything multiplied by `punch` "beats". Say so when a user asks why something pulses.
 martin's presets use a resonator-bank tempo tracker (`gmegabuf` loop) that gives
 smooth tempo-locked motion. Copy it verbatim when you need speed that follows the BPM.
 
+Staying in sync: `bass_att` trails the music by a few hundred ms, so anything driven by it
+(spike height, camera lurch, flashes) looks late. Drive reactions with
+`bq = max(bass, bass_att)` instead: it jumps on the hit and releases smoothly. Write decays
+as `x = max(x*pow(k, 60/fps), …)`, not `x*k`: heavy ray-marched presets can run at 20–30 fps,
+where a per-frame decay hangs on twice as long.
+
 Custom-wave `x y` have y pointing **up** (0 = bottom), while shader `uv` has y pointing
 down. A comp-shader mirror such as `abs(uv - 0.5) + 0.5` keeps the bottom-right quadrant
 of the texture, so a wave drawn only in the upper-right quadrant vanishes: draw the full
 figure, or check which half the mirror keeps.
+
+projectM already corrects custom-wave coordinates for the window's aspect ratio. Don't
+scale x yourself (e.g. `x = 0.5 + cos(a)*0.6*r`): circles come out as ovals.
 
 Reactivity: scale wave amplitudes by a level such as `amp = 0.45 + 0.55*bass_att + 0.3*mid_att`
 (pass it in a q variable), add a small zoom kick and a brightness flash on `punch`, and
