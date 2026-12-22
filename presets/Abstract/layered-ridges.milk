@@ -227,9 +227,10 @@ per_frame_init_4=travel = 0;
 per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
-per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=travel = travel + 0.001 + 0.0015*bass_att;
-per_frame_6=q1 = travel; q2 = time*0.01; q3 = min(bass_att, 2);
+per_frame_4=punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);
+per_frame_5=bq = max(bass, bass_att); mq = max(mid, mid_att); tq = max(treb, treb_att);
+per_frame_6=travel = travel + 0.001 + 0.0015*bq;
+per_frame_7=q1 = travel; q2 = time*0.01; q3 = min(bq, 2);
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    ret = 0;

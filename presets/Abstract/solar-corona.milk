@@ -243,11 +243,12 @@ per_frame_init_3=hue = 0;
 per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
-per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=zoom = 1.035 + 0.02*(bass_att - 1) + 0.05*punch;
-per_frame_6=rot = 0.006*sin(time*0.11);
-per_frame_7=amp = 0.4 + 0.6*bass_att + 0.4*mid_att;
-per_frame_8=q2 = punch; q3 = amp;
+per_frame_4=punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);
+per_frame_5=bq = max(bass, bass_att); mq = max(mid, mid_att); tq = max(treb, treb_att);
+per_frame_6=zoom = 1.035 + 0.02*(bq - 1) + 0.05*punch;
+per_frame_7=rot = 0.006*sin(time*0.11);
+per_frame_8=amp = 0.4 + 0.6*bq + 0.4*mq;
+per_frame_9=q2 = punch; q3 = amp;
 per_pixel_1=zoom = zoom + (0.03 + 0.04*q2)*sin(ang*7 + time*0.8)*rad;
 per_pixel_2=rot = rot + (0.01 + 0.02*q3)*sin(ang*3 - time*0.5)*rad;
 warp_1=`shader_body
