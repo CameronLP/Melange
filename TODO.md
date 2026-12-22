@@ -117,6 +117,36 @@
 
 ## In progress / not started
 
+### Melange's own presets (`presets/`, generators in `tools/presets/`)
+
+- [ ] **Keep improving the presets we added.** Regenerate with
+      `python3 tools/presets/make_presets.py` (and `make_city.py`,
+      `make_worlds.py`, `make_machinery.py`), then `validate.py` and
+      `render.sh`, and look at the frames. projectM drops a broken shader
+      without an error. Known weak spots so far:
+      - Beat sync: in real music, check that the 3D ones land on the kick
+        now that they use `max(bass, bass_att)` and real-time decays (PR
+        #64). Next step: swap in martin's adaptive beat detector (from
+        "open machinery hazard") for the simple `bass > bass_att*1.2`
+        one in `BEAT`. `make_city.py` / `make_worlds.py` presets didn't
+        get the sync changes.
+      - Frame rate: heavy ray-marchers (Tokyo Expressway, KIFS
+        Megastructure, Gothic Cathedral, Black Hole Infall) may run under
+        30 fps and lag. Measure, then cut march steps or detail.
+      - Gothic Cathedral: the vault is too dark. Megastructure Lattice is
+        busy. Starfield Warp is plain.
+      - Ferrofluid Spikes/Twins: faint seams where the spike grid wraps
+        around the blob (cube-map face edges).
+      - Disco Kiss: lip shape could be fuller and more sculpted. Backrooms:
+        add a wandering route (turns into side rooms) and more room
+        variety.
+      - Tokyo Expressway: still check in real use for glitches at long
+        range (sky/building moiré was fixed by capping the hit epsilon).
+      - Classics: compare against the original iTunes visualizer for feel.
+      - `skills/milkdrop-preset-authoring/SKILL.md`: add that projectM
+        already aspect-corrects custom waves (don't scale x by 0.6) and the
+        `max(bass, bass_att)` beat-sync rule.
+
 ### Requested 2026-11-25
 
       - 2026-12-20: new report on the same setup: maximized, the mirror's
