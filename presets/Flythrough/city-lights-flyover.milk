@@ -1,0 +1,320 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=0.980000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=px = 0; pz = 0.5; hd = 0; yaw = 0; turnq = 0; lastturn = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=spd = 0.02 + 0.018*bass_att + 0.04*punch;
+per_frame_6=turnq = if(equal(turnq, 0)*(isbeat*below(rand(100), 35) + above(time - lastturn, 7)), if(below(rand(100), 50), -1, 1), turnq);
+per_frame_7=hx = equal(hd, 1) - equal(hd, 3); hz = equal(hd, 0) - equal(hd, 2);
+per_frame_8=along = px*hx + pz*hz; nexti = floor(along) + 1;
+per_frame_9=xing = above(along + spd, nexti)*bnot(equal(turnq, 0));
+per_frame_10=d1 = if(xing, nexti - along, spd);
+per_frame_11=px = px + hx*d1; pz = pz + hz*d1;
+per_frame_12=hd = if(xing, (hd + turnq + 4) % 4, hd);
+per_frame_13=lastturn = if(xing, time, lastturn); turnq = if(xing, 0, turnq);
+per_frame_14=hx = equal(hd, 1) - equal(hd, 3); hz = equal(hd, 0) - equal(hd, 2);
+per_frame_15=d2 = if(xing, spd - d1, 0);
+per_frame_16=px = px + hx*d2; pz = pz + hz*d2;
+per_frame_17=px = if(equal(hx, 0), floor(px + 0.5), px); pz = if(equal(hz, 0), floor(pz + 0.5), pz);
+per_frame_18=dyaw = hd*1.5708 - yaw; dyaw = dyaw - 6.2832*floor((dyaw + 3.1416)/6.2832);
+per_frame_19=yaw = yaw + dyaw*0.1;
+per_frame_20=bob = sin(time*0.13);
+per_frame_21=q1 = px; q2 = 0.35 + 0.5*bob*bob; q3 = pz; q4 = yaw; q5 = -dyaw*0.25;
+warp_1=`float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7)))*43758.5453); }
+warp_2=`float bh(float2 id) { float h = hash(id); return (h < 0.12) ? 0.0 : 0.4 + 3.5*h*h; }
+warp_3=`float map(float3 pos)
+warp_4=`{
+warp_5=`    float2 q = frac(pos.xz) - 0.5;
+warp_6=`    float h = bh(floor(pos.xz));
+warp_7=`    float3 d = abs(float3(q.x, pos.y - h*0.5, q.y)) - float3(0.3, h*0.5, 0.3);
+warp_8=`    float b = length(max(d, 0)) + min(max(d.x, max(d.y, d.z)), 0);
+warp_9=`    return min(b, pos.y);
+warp_10=`}
+warp_11=`
+warp_12=`shader_body
+warp_13=`{
+warp_14=`    // camera drives the street grid (streets on integer x/z), banking into each turn
+warp_15=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+warp_16=`    float roll = q5;
+warp_17=`    p = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+warp_18=`    float3 ro = float3(q1, q2, q3);
+warp_19=`    float3 fw = float3(sin(q4), 0, cos(q4));
+warp_20=`    float3 rt = float3(cos(q4), 0, -sin(q4));
+warp_21=`    float3 rd = normalize(fw*1.3 + rt*p.x + float3(0, 1, 0)*(p.y - 0.12));
+warp_22=`    float t = 0.05;
+warp_23=`    float3 pos = ro;
+warp_24=`    for (int i = 0; i < 80; i++) {
+warp_25=`        pos = ro + rd*t;
+warp_26=`        float d = map(pos);
+warp_27=`        if (d < 0.002 || t > 28) break;
+warp_28=`        t += min(d, 0.2 + t*0.03);
+warp_29=`    }
+warp_30=`    float3 col = lerp(float3(0.10, 0.03, 0.16), float3(0.01, 0.01, 0.04), saturate(rd.y*3));
+warp_31=`    col += step(0.997, hash(floor(p*300)))*0.6*saturate(rd.y*4);
+warp_32=`    if (t < 28) {
+warp_33=`        float2 id = floor(pos.xz);
+warp_34=`        float h = bh(id);
+warp_35=`        if (pos.y < 0.004) {
+warp_36=`            // streets with two lanes of traffic each way
+warp_37=`            float sx = frac(pos.x + 0.5) - 0.5;
+warp_38=`            float sz = frac(pos.z + 0.5) - 0.5;
+warp_39=`            float onX = step(abs(sx), 0.18);
+warp_40=`            float onZ = step(abs(sz), 0.18);
+warp_41=`            col = float3(0.03, 0.03, 0.06);
+warp_42=`            float dir = sign(sx);
+warp_43=`            float k = pos.z*3 + dir*time*3;
+warp_44=`            float car = step(0.8, hash(float2(floor(k), floor(pos.x + 0.5) + dir)))*step(0.3, frac(k));
+warp_45=`            float lane = 1 - smoothstep(0.02, 0.05, abs(abs(sx) - 0.08));
+warp_46=`            col += onX*lane*car*lerp(float3(1, 0.15, 0.1), float3(1, 0.95, 0.8), step(0, dir))*1.5;
+warp_47=`            float dir2 = sign(sz);
+warp_48=`            float k2 = pos.x*3 + dir2*time*2.4;
+warp_49=`            float car2 = step(0.82, hash(float2(floor(k2), floor(pos.z + 0.5)*3 + dir2)))*step(0.3, frac(k2));
+warp_50=`            float lane2 = 1 - smoothstep(0.02, 0.05, abs(abs(sz) - 0.08));
+warp_51=`            col += onZ*lane2*car2*float3(0.6, 0.5, 1)*1.2;
+warp_52=`            col += onX*(1 - smoothstep(0.004, 0.01, abs(sx)))*step(0.5, frac(pos.z*4))*0.15;
+warp_53=`        } else {
+warp_54=`            // towers: lit windows (blue + some warm), red roof beacons
+warp_55=`            float2 q = frac(pos.xz) - 0.5;
+warp_56=`            float u = (abs(q.x) > abs(q.y)) ? pos.z : pos.x;
+warp_57=`            float2 w = float2(u*10, pos.y*7);
+warp_58=`            float2 wf = frac(w);
+warp_59=`            float win = step(0.25, wf.x)*step(wf.x, 0.75)*step(0.3, wf.y)*step(wf.y, 0.8);
+warp_60=`            float lit = step(0.55, hash(floor(w) + id*17.3));
+warp_61=`            float3 wc = lerp(float3(0.35, 0.45, 1.0), float3(1.0, 0.75, 0.45), step(0.8, hash(floor(w) + id*3.1)));
+warp_62=`            col = float3(0.03, 0.02, 0.07) + win*lit*wc*(0.8 + 0.6*bass);
+warp_63=`            float beacon = step(h - 0.005, pos.y)*(1 - smoothstep(0.03, 0.06, length(q)))*step(0.5, frac(time*0.8 + hash(id)))*step(2.0, h);
+warp_64=`            col += beacon*float3(2, 0.2, 0.2);
+warp_65=`        }
+warp_66=`        col = lerp(float3(0.12, 0.05, 0.2), col, exp(-t*0.09));
+warp_67=`    }
+warp_68=`    ret = lerp(col, tex2D(sampler_main, uv).xyz, 0.35);
+warp_69=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    ret = tex2D(sampler_main, uv).xyz + GetBlur1(uv)*0.5 + GetBlur2(uv)*0.4;
+comp_4=`}

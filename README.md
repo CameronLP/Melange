@@ -30,8 +30,9 @@ that react to the same audio.
   with OpenGL. There's no browser engine in between.
 - **About 9,800 presets built in.** projectM's
   [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
-  collection and the MilkDrop texture pack, browsable as a Category ›
-  Subfolder tree or by search.
+  collection and the MilkDrop texture pack, plus 37 of Melange's own
+  (fly-throughs, iTunes-style classics, machinery), browsable as a
+  Category › Subfolder tree or by search.
 - **Your own presets.** Open `.milk` files with Load Preset… (Ctrl+O, the
   main menu or the right-click menu) or drop them onto the window. They're
   listed under Your Presets at the top of the preset browser and are
@@ -142,6 +143,11 @@ time `flatpak/pack_presets.py` packs them into one zip of about 30 MB, each
 preset compressed on its own, and Melange hands individual presets to
 projectM with `projectm_load_preset_data`. Transition-only presets (folders
 starting with `!`) are left out.
+
+Melange's own presets live in `presets/` (Flythrough, Classic, Machinery,
+Abstract). The manifest copies them into the collection as a `Melange`
+category, so they're packed into the same zip and show up in the preset
+browser next to Cream of the Crop.
 
 Preset navigation (history, shuffle, queue, playlists, cycling) lives in
 `src/preset_manager.py`, which has unit tests in `tests/`.
@@ -302,6 +308,7 @@ them. One of them takes the screenshots above.
 ```
 com.cameronlp.Melange.json     Flatpak manifest
 flatpak/pack_presets.py        Packs the preset collection into one zip
+presets/                       Melange's own presets (the Melange category)
 flatpak/*.patch                libprojectM patch (draw into the bound framebuffer)
 src/main.py                    Application, actions and keyboard shortcuts
 src/window.py                  Main window: sidebar, preferences, Now Playing, audio

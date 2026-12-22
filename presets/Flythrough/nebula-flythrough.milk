@@ -1,0 +1,292 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=1.000000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=fly = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=hue = hue + 0.0004 + isbeat*0.01;
+per_frame_6=fly = fly + 0.018 + 0.01*bass_att + 0.05*punch;
+per_frame_7=q1 = fly; q2 = hue; q3 = punch; q4 = 0.25*sin(time*0.05); q5 = min(bass_att, 2);
+warp_1=`float h21(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233)))*43758.5453); }
+warp_2=`float nv(float3 p) { return tex3D(sampler_noisevol_hq, frac(p)).x; }
+warp_3=`float fbm(float3 p) { return nv(p)*0.6 + nv(p*2.03 + 0.31)*0.3 + nv(p*4.1 + 0.67)*0.1; }
+warp_4=`float3 starpos(float k) { return float3(1.6*sin(k*2.3) + 0.8*sin(k*0.7), 1.0*cos(k*1.7), k*5); }
+warp_5=`
+warp_6=`shader_body
+warp_7=`{
+warp_8=`    // volumetric nebula: march through 3D noise, emission gas plus absorbing dust,
+warp_9=`    // lit by stars embedded along the flight path
+warp_10=`    float2 p = float2((uv_orig.x - 0.5)*texsize.x/texsize.y, 0.5 - uv_orig.y);
+warp_11=`    float cr = cos(q4), sr = sin(q4);
+warp_12=`    p = float2(p.x*cr - p.y*sr, p.x*sr + p.y*cr);
+warp_13=`    float3 ro = float3(0.5*sin(q1*0.11), 0.35*cos(q1*0.09), q1);
+warp_14=`    float3 rd = normalize(float3(p, 1.1));
+warp_15=`    float3 col = 0;
+warp_16=`    float T = 1;
+warp_17=`    float t = 0.05 + 0.1*h21(uv_orig*texsize.xy + frac(time*7.3)*91);
+warp_18=`    float k0 = floor(ro.z/5) + 1;
+warp_19=`    for (int i = 0; i < 30; i++) {
+warp_20=`        float3 pos = ro + rd*t;
+warp_21=`        float3 q = pos*0.16;
+warp_22=`        float big = nv(pos*0.035 + 0.45);
+warp_23=`        float gas = saturate((fbm(q) - 0.9 + 0.75*smoothstep(0.3, 0.7, big))*3.5)*saturate(t*0.7);
+warp_24=`        gas *= gas;
+warp_25=`        float dust = saturate((fbm(q*1.3 + 5.3) - 0.5)*6);
+warp_26=`        float mixv = nv(pos*0.045 + 0.2);
+warp_27=`        float3 em = lerp(float3(1.0, 0.18, 0.28), float3(0.15, 0.75, 0.85), smoothstep(0.35, 0.65, mixv));
+warp_28=`        em = lerp(em, float3(1.0, 0.7, 0.25), smoothstep(0.6, 0.8, nv(pos*0.07 + 0.6))*0.6);
+warp_29=`        float hot = 0;
+warp_30=`        for (int s = 0; s < 3; s++) {
+warp_31=`            float3 d = pos - starpos(k0 + s);
+warp_32=`            hot += 1.2/(1 + dot(d, d)*1.5);
+warp_33=`        }
+warp_34=`        em = em*(0.55 + hot) + float3(1, 0.95, 0.9)*hot*hot*0.15;
+warp_35=`        float dt = 0.11 + t*0.035;
+warp_36=`        col += T*gas*em*dt*(1.6 + 0.4*q5);
+warp_37=`        T *= exp(-(gas*0.7 + dust*2.2)*dt);
+warp_38=`        t += dt;
+warp_39=`    }
+warp_40=`    // background stars and the embedded stars themselves
+warp_41=`    float2 sc = rd.xy/rd.z*90 + ro.xy*3;
+warp_42=`    float st = step(0.9965, h21(floor(sc)))*(0.4 + 0.6*h21(floor(sc) + 3.1));
+warp_43=`    col += T*st*float3(0.9, 0.95, 1);
+warp_44=`    for (int s = 0; s < 3; s++) {
+warp_45=`        float3 c = starpos(k0 + s) - ro;
+warp_46=`        float tc = max(dot(c, rd), 0.01);
+warp_47=`        float dm = length(c - rd*tc);
+warp_48=`        float glare = 0.0012/(dm*dm + 0.0002) + 0.006/(dm + 0.03) + 0.002*saturate(1 - abs(dm*60 - 0)*0);
+warp_49=`        col += float3(1.0, 0.92, 0.85)*glare*saturate(2 - tc*0.12)*(1 + 0.6*q3);
+warp_50=`    }
+warp_51=`    col = 1 - exp(-col*1.6);
+warp_52=`    // blend with the last frame: averages out the ray-march dither
+warp_53=`    ret = lerp(tex2D(sampler_main, uv_orig).xyz, col, 0.4);
+warp_54=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float3 c = tex2D(sampler_main, uv).xyz;
+comp_4=`    ret = c*1.1 + GetBlur1(uv)*0.12 + GetBlur2(uv)*0.15 + GetBlur3(uv)*0.12;
+comp_5=`}
