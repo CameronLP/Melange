@@ -87,7 +87,7 @@ wavecode_0_b=1.000000
 wavecode_0_a=1.000000
 wave_0_per_frame1=t1 = q1*6.2832;
 wave_0_per_point1=a2 = sample*6.2832;
-wave_0_per_point2=r2 = 0.15 + value1*0.08;
+wave_0_per_point2=r2 = 0.15 + value1*q3*0.08;
 wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
 wave_0_per_point5=r = 0.5 + 0.5*sin(t1 + sample*6.2832);
@@ -242,6 +242,9 @@ per_frame_4=punch = max(punch*0.88, isbeat);
 per_frame_5=hue = hue + 0.002 + isbeat*0.08;
 per_frame_6=rot = 0.005*sin(time*0.2);
 per_frame_7=q1 = hue; q2 = punch;
+per_frame_8=amp = 0.45 + 0.55*bass_att + 0.3*mid_att;
+per_frame_9=zoom = zoom + 0.035*punch;
+per_frame_10=q2 = punch; q3 = amp;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    // smoke: blend toward blur so trails billow and soften
@@ -253,6 +256,7 @@ comp_2=`{
 comp_3=`    // four-way mirror, pastel glow
 comp_4=`    float2 m = abs(uv - 0.5) + 0.5;
 comp_5=`    ret = tex2D(sampler_main, m).xyz + GetBlur1(m)*0.6 + GetBlur2(m)*0.4;
-comp_6=`    ret = 1 - exp(-ret*1.4);
-comp_7=`    ret = lerp(ret, float3(1, 1, 1)*dot(ret, float3(0.3333, 0.3333, 0.3333)), 0.15);
-comp_8=`}
+comp_6=`    ret *= 1 + 0.45*q2;
+comp_7=`    ret = 1 - exp(-ret*1.4);
+comp_8=`    ret = lerp(ret, float3(1, 1, 1)*dot(ret, float3(0.3333, 0.3333, 0.3333)), 0.15);
+comp_9=`}

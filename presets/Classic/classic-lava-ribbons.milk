@@ -88,7 +88,7 @@ wavecode_0_a=1.000000
 wave_0_per_frame1=t1 = q1*6.2832 + 0.0;
 wave_0_per_frame2=t3 = 0.25;
 wave_0_per_point1=x = sample;
-wave_0_per_point2=y = t3 + 0.08*sin(sample*6 + time*0.7) + value1*0.12;
+wave_0_per_point2=y = t3 + 0.08*sin(sample*6 + time*0.7) + value1*q3*0.12;
 wave_0_per_point3=r = 0.5 + 0.5*sin(t1 + sample*2);
 wave_0_per_point4=g = 0.5 + 0.5*sin(t1 + sample*2 + 2.094);
 wave_0_per_point5=b = 0.5 + 0.5*sin(t1 + sample*2 + 4.189);
@@ -109,7 +109,7 @@ wavecode_1_a=1.000000
 wave_1_per_frame1=t1 = q1*6.2832 + 2.1;
 wave_1_per_frame2=t3 = 0.5;
 wave_1_per_point1=x = sample;
-wave_1_per_point2=y = t3 + 0.08*sin(sample*9 + time*1.0) + value1*0.12;
+wave_1_per_point2=y = t3 + 0.08*sin(sample*9 + time*1.0) + value1*q3*0.12;
 wave_1_per_point3=r = 0.5 + 0.5*sin(t1 + sample*2);
 wave_1_per_point4=g = 0.5 + 0.5*sin(t1 + sample*2 + 2.094);
 wave_1_per_point5=b = 0.5 + 0.5*sin(t1 + sample*2 + 4.189);
@@ -130,7 +130,7 @@ wavecode_2_a=1.000000
 wave_2_per_frame1=t1 = q1*6.2832 + 4.2;
 wave_2_per_frame2=t3 = 0.75;
 wave_2_per_point1=x = sample;
-wave_2_per_point2=y = t3 + 0.08*sin(sample*12 + time*1.2999999999999998) + value1*0.12;
+wave_2_per_point2=y = t3 + 0.08*sin(sample*12 + time*1.2999999999999998) + value1*q3*0.12;
 wave_2_per_point3=r = 0.5 + 0.5*sin(t1 + sample*2);
 wave_2_per_point4=g = 0.5 + 0.5*sin(t1 + sample*2 + 2.094);
 wave_2_per_point5=b = 0.5 + 0.5*sin(t1 + sample*2 + 4.189);
@@ -254,6 +254,9 @@ per_frame_4=punch = max(punch*0.88, isbeat);
 per_frame_5=hue = hue + 0.0015;
 per_frame_6=warp = 1.5 + 1.5*mid_att;
 per_frame_7=q1 = hue;
+per_frame_8=amp = 0.45 + 0.55*bass_att + 0.3*mid_att;
+per_frame_9=zoom = zoom + 0.035*punch;
+per_frame_10=q2 = punch; q3 = amp;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    // smoke: blend toward blur so trails billow and soften
@@ -265,5 +268,6 @@ comp_2=`{
 comp_3=`    // soft glow, slow rainbow wash, horizontal mirror like the old desktop visualizers
 comp_4=`    float2 m = float2(0.5 - abs(uv.x - 0.5), uv.y);
 comp_5=`    ret = tex2D(sampler_main, m).xyz + GetBlur1(m)*0.5 + GetBlur2(m)*0.4;
-comp_6=`    ret = 1 - exp(-ret*1.5);
-comp_7=`}
+comp_6=`    ret *= 1 + 0.45*q2;
+comp_7=`    ret = 1 - exp(-ret*1.5);
+comp_8=`}

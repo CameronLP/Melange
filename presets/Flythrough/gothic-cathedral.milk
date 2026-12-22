@@ -1,0 +1,345 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=0.980000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=fz = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=fz = fz + 0.035 + 0.03*bass_att + 0.12*punch;
+per_frame_6=look = pow(0.5 + 0.5*sin(time*0.09), 3);
+per_frame_7=q1 = fz; q2 = 1.6*sin(fz*0.05); q3 = punch; q4 = min(bass_att, 2); q5 = look; q6 = time;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    ret = 0;
+warp_4=`}
+comp_1=`float h21(float2 p) { float3 q = frac(float3(p.x, p.y, p.x)*0.1031); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }
+comp_2=`float3 camRay(float3 ro, float3 ta, float roll, float2 p, float fl)
+comp_3=`{
+comp_4=`    float3 fw = normalize(ta - ro);
+comp_5=`    float3 rt = normalize(cross(float3(sin(roll), cos(roll), 0), fw));
+comp_6=`    float3 up = cross(fw, rt);
+comp_7=`    return normalize(fw*fl + rt*p.x + up*p.y);
+comp_8=`}
+comp_9=`// gothic nave along z: clustered pillars every 4 units at x = +-4, pointed arcade
+comp_10=`// arches, a pointed rib vault (apex ~16), aisles to x = +-8 with stained glass
+comp_11=`float cath(float3 p)
+comp_12=`{
+comp_13=`    float ax = abs(p.x);
+comp_14=`    float zl = p.z - 4*floor(p.z/4 + 0.5);
+comp_15=`    float zc = 2 - abs(zl);
+comp_16=`    float d = p.y;
+comp_17=`    d = min(d, 8 - ax);
+comp_18=`    d = min(d, max(9 - p.y, 4.3 - ax));
+comp_19=`    // nave vault: solid above y = 10 outside the pointed arch
+comp_20=`    float L = length(float2(ax + 3, p.y - 10));
+comp_21=`    d = min(d, max(L - 7, 10 - p.y));
+comp_22=`    // wall above the arcade, pierced by pointed arches between the pillars
+comp_23=`    float L2 = length(float2(abs(zl) + 1, p.y - 6));
+comp_24=`    d = min(d, max(abs(ax - 4) - 0.35, max(L2 - 3, 6 - p.y)));
+comp_25=`    // clustered pillars
+comp_26=`    float2 cp = float2(ax - 4, zc);
+comp_27=`    float pil = length(cp) - 0.42;
+comp_28=`    pil = min(pil, length(cp - float2(0.42, 0)) - 0.17);
+comp_29=`    pil = min(pil, length(cp + float2(0.42, 0)) - 0.17);
+comp_30=`    pil = min(pil, length(cp - float2(0, 0.42)) - 0.17);
+comp_31=`    pil = min(pil, max(length(cp) - 0.62, p.y - 0.6));
+comp_32=`    d = min(d, pil);
+comp_33=`    // transverse ribs over the nave, springing from the pillars
+comp_34=`    d = min(d, max(length(float2(L - 7, zc)) - 0.2, 9.6 - p.y));
+comp_35=`    // diagonal ribs crossing each bay
+comp_36=`    float dg = abs(abs(p.x) - abs(zl)*2);
+comp_37=`    d = min(d, max(length(float2(L - 7, dg*0.45)) - 0.16, 9.6 - p.y));
+comp_38=`    return d;
+comp_39=`}
+comp_40=`float3 glass(float2 w)
+comp_41=`{
+comp_42=`    // stained glass: leaded cells in deep colours
+comp_43=`    float2 cell = floor(w*float2(5, 4));
+comp_44=`    float k = h21(cell + 17);
+comp_45=`    float3 c = k < 0.3 ? float3(0.1, 0.25, 1.0) : (k < 0.55 ? float3(0.9, 0.08, 0.1) : (k < 0.75 ? float3(1.0, 0.7, 0.1) : (k < 0.9 ? float3(0.1, 0.8, 0.3) : float3(0.6, 0.2, 0.9))));
+comp_46=`    float2 f = frac(w*float2(5, 4));
+comp_47=`    float lead = smoothstep(0.0, 0.08, min(min(f.x, 1 - f.x), min(f.y, 1 - f.y)));
+comp_48=`    return c*lead;
+comp_49=`}
+comp_50=`float win(float z, float y)
+comp_51=`{
+comp_52=`    // pointed lancet windows centred in each bay of the outer walls
+comp_53=`    float zl = z - 4*floor(z/4 + 0.5);
+comp_54=`    float body = step(abs(zl), 1.0)*step(2.0, y)*step(y, 6.5);
+comp_55=`    float top = step(6.5, y)*step(length(float2(abs(zl) + 1.0, y - 6.5)), 2.0);
+comp_56=`    return max(body, top);
+comp_57=`}
+comp_58=`
+comp_59=`shader_body
+comp_60=`{
+comp_61=`    // flying down the nave of a gothic cathedral; the stained glass and the light
+comp_62=`    // shafts through it swell with the music
+comp_63=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+comp_64=`    float3 ro = float3(q2, 3.2 + 1.2*q5, q1);
+comp_65=`    float3 ta = ro + float3(-q2*0.3 + 0.8*sin(q6*0.13), 0.6 + 7*q5, 6);
+comp_66=`    float3 rd = camRay(ro, ta, 0.05*sin(q6*0.11), p, 1.0);
+comp_67=`    float t = 0.1;
+comp_68=`    float hit = 0;
+comp_69=`    for (int i = 0; i < 120; i++) {
+comp_70=`        float d = cath(ro + rd*t);
+comp_71=`        if (d < 0.002*t) { hit = 1; break; }
+comp_72=`        t += d*0.9;
+comp_73=`        if (t > 90) break;
+comp_74=`    }
+comp_75=`    float glow = 0.8 + 0.5*q4 + 0.8*q3;
+comp_76=`    float3 L = normalize(float3(1, 0.55, 0.25));
+comp_77=`    float3 col = float3(0.02, 0.015, 0.03);
+comp_78=`    if (hit > 0.5) {
+comp_79=`        float3 pos = ro + rd*t;
+comp_80=`        float2 e = float2(0.01, 0);
+comp_81=`        float3 n = normalize(float3(cath(pos + e.xyy) - cath(pos - e.xyy), cath(pos + e.yxy) - cath(pos - e.yxy), cath(pos + e.yyx) - cath(pos - e.yyx)));
+comp_82=`        float ao = saturate(cath(pos + n*0.4)/0.4)*0.5 + saturate(cath(pos + n*1.2)/1.2)*0.5;
+comp_83=`        float3 stone = float3(0.55, 0.48, 0.38)*(0.75 + 0.25*h21(floor(pos.yz*float2(2, 1)) + floor(pos.x)));
+comp_84=`        // light: warm candle glow low down, coloured light from the windows
+comp_85=`        float side = pos.x > 0 ? 1 : -1;
+comp_86=`        float3 wl = lerp(float3(0.8, 0.75, 0.7), 0.5 + 0.5*cos(6.2832*(floor(pos.z/4 + 0.5)*0.13 + float3(0.6, 0.0, 0.3))), 0.15);
+comp_87=`        float3 light = float3(1.0, 0.6, 0.3)*0.35*exp(-pos.y*0.25) + wl*0.55*saturate(dot(n, float3(-side, 0.3, 0)) + 0.3)*glow + float3(0.25, 0.22, 0.3)*saturate(n.y*-1 + 0.2)*glow*0.6;
+comp_88=`        col = stone*light*(0.25 + 0.75*ao);
+comp_89=`        if (abs(abs(pos.x) - 8) < 0.02 && win(pos.z, pos.y) > 0.5)
+comp_90=`            col = glass(float2(pos.z*0.5 + 0.5, pos.y*0.45))*glow*1.3;
+comp_91=`        // floor: dark polished slabs reflecting a little
+comp_92=`        if (pos.y < 0.01) col = lerp(col, float3(0.05, 0.045, 0.05)*(0.6 + 0.4*step(0.5, frac(pos.x*0.5)*0.5 + frac(pos.z*0.5)*0.5)), 0.5);
+comp_93=`        col = lerp(col, float3(0.06, 0.05, 0.09), 1 - exp(-t*0.03));
+comp_94=`    }
+comp_95=`    // light shafts: sample the ray, see if sunlight through a window reaches the point
+comp_96=`    float tm = min(t, 40);
+comp_97=`    float3 shaft = float3(0, 0, 0);
+comp_98=`    for (int s = 0; s < 24; s++) {
+comp_99=`        float ts = tm*(s + 0.5 + 0.4*(h21(floor(uv*texsize.xy*0.5)) - 0.5))/24;
+comp_100=`        float3 sp = ro + rd*ts;
+comp_101=`        float k = (8 - sp.x)/L.x;
+comp_102=`        float3 wp = sp + L*k;
+comp_103=`        float w = win(wp.z, wp.y)*step(0, k);
+comp_104=`        shaft += w*(0.5 + 0.5*cos(6.2832*(floor(wp.z/4 + 0.5)*0.13 + float3(0.6, 0.0, 0.3))))*exp(-ts*0.04);
+comp_105=`    }
+comp_106=`    col += shaft*(tm/24)*0.05*glow;
+comp_107=`    ret = 1 - exp(-col*2.2);
+comp_108=`}

@@ -14,7 +14,8 @@ PRESETS = REPO / "presets"
 CREAM = Path(os.environ.get("CREAM_OF_THE_CROP",
                             Path.home() / "Projects/presets-cream-of-the-crop"))
 
-FLYTHROUGH = ("city-", "future-", "lava-", "mountain-", "nebula-", "neon-grid-",
+FRACTAL = ("mandelbrot-", "julia-", "kifs-")
+FLYTHROUGH = ("bryce-", "gothic-", "black-hole-", "city-", "future-", "lava-", "mountain-", "nebula-", "neon-grid-",
               "night-forest-", "orbital-", "solar-system-", "starfield-",
               "tokyo-", "touge-", "hyperspace-")
 
@@ -24,6 +25,8 @@ def category(name):
         return "Classic"
     if name.startswith("machinery-"):
         return "Machinery"
+    if name.startswith(FRACTAL):
+        return "Fractal"
     if name.startswith(FLYTHROUGH):
         return "Flythrough"
     return "Abstract"

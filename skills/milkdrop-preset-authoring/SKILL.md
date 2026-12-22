@@ -85,6 +85,16 @@ Anything multiplied by `punch` "beats". Say so when a user asks why something pu
 martin's presets use a resonator-bank tempo tracker (`gmegabuf` loop) that gives
 smooth tempo-locked motion. Copy it verbatim when you need speed that follows the BPM.
 
+Custom-wave `x y` have y pointing **up** (0 = bottom), while shader `uv` has y pointing
+down. A comp-shader mirror such as `abs(uv - 0.5) + 0.5` keeps the bottom-right quadrant
+of the texture, so a wave drawn only in the upper-right quadrant vanishes: draw the full
+figure, or check which half the mirror keeps.
+
+Reactivity: scale wave amplitudes by a level such as `amp = 0.45 + 0.55*bass_att + 0.3*mid_att`
+(pass it in a q variable), add a small zoom kick and a brightness flash on `punch`, and
+check the frames on and off the beat. With `bSpectrum=1` the values are small for sparse
+signals; plain waveform loudness (`abs(value1)`) is the more robust thing to spike on.
+
 Movement should be frame-rate aware where it matters: `dt = 1/fps` or `min(2/fps, time - t_prev)`.
 
 EEL is **not** HLSL. It has no `frac`, `fmod`, `clamp`, `lerp`, `step` or `smoothstep`.
