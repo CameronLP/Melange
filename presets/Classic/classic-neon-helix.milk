@@ -240,13 +240,14 @@ per_frame_init_3=hue = 0;
 per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
-per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=hue = hue + 0.0025 + isbeat*0.05;
-per_frame_6=dx = 0.004 + 0.01*punch;
-per_frame_7=q1 = hue; q6 = time*2.5;
-per_frame_8=amp = 0.45 + 0.55*bass_att + 0.3*mid_att;
-per_frame_9=zoom = zoom + 0.035*punch;
-per_frame_10=q2 = punch; q3 = amp;
+per_frame_4=punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);
+per_frame_5=bq = max(bass, bass_att); mq = max(mid, mid_att); tq = max(treb, treb_att);
+per_frame_6=hue = hue + 0.0025 + isbeat*0.05;
+per_frame_7=dx = 0.004 + 0.01*punch;
+per_frame_8=q1 = hue; q6 = time*2.5;
+per_frame_9=amp = 0.45 + 0.55*bq + 0.3*mq;
+per_frame_10=zoom = zoom + 0.035*punch;
+per_frame_11=q2 = punch; q3 = amp;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    ret = lerp(tex2D(sampler_main, uv).xyz, GetBlur1(uv), 0.35);

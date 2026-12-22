@@ -37,8 +37,29 @@ BEAT = [
     "vol = (bass_att + mid_att + treb_att)*0.3333;",
     "isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);",
     "lastbeat = if(isbeat, time, lastbeat);",
-    "punch = max(punch*0.88, isbeat);",
+    "punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);",
 ]
+# Instant-attack envelopes: bass_att etc. are smoothed and trail the music by a few
+# hundred ms; max() with the raw band reacts on the hit and still releases smoothly.
+FAST = "bq = max(bass, bass_att); mq = max(mid, mid_att); tq = max(treb, treb_att);"
+
+
+def sync_frame(lines):
+    """Make per-frame code keep time with the music: raw-band attack instead of the
+    smoothed *_att, and decays like max(x*0.9, ...) scaled to real time, not frames."""
+    if not any(ln in BEAT for ln in lines):
+        return lines
+    out = []
+    for ln in lines:
+        if ln not in BEAT:
+            ln = re.sub(r"\bbass_att\b", "bq", ln)
+            ln = re.sub(r"\bmid_att\b", "mq", ln)
+            ln = re.sub(r"\btreb_att\b", "tq", ln)
+            ln = re.sub(r"max\((\w+)\*(0\.\d+),", r"max(\1*pow(\2, 60/max(fps, 10)),", ln)
+        out.append(ln)
+        if ln == BEAT[-1]:
+            out.append(FAST)
+    return out
 L3 = "float3(0.3333, 0.3333, 0.3333)"  # luminance-ish weights, written out for projectM's HLSL parser
 
 
@@ -91,7 +112,10 @@ def render(spec):
         for j, ln in enumerate(s.get("per_frame", []), 1):
             out.append(f"shape_{i}_per_frame{j}={eel(ln)}")
     for key, name in (("init", "per_frame_init_"), ("frame", "per_frame_"), ("pixel", "per_pixel_")):
-        for j, ln in enumerate(spec.get(key, []), 1):
+        lines = spec.get(key, [])
+        if key == "frame":
+            lines = sync_frame(lines)
+        for j, ln in enumerate(lines, 1):
             out.append(f"{name}{j}={eel(ln)}")
     for key in ("warp", "comp"):
         pre = wrap_noise(spec.get(key + "_pre", "").strip("\n"))

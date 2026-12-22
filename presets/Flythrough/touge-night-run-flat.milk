@@ -227,11 +227,12 @@ per_frame_init_4=S = 0;
 per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
-per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=S = S + 0.55 + 0.45*bass_att + 1.5*punch;
-per_frame_6=cv = 0.6*(-22*0.000121*sin(S*0.011) - 10*0.000729*sin(S*0.027 + 1) - 4*0.003969*sin(S*0.063 + 2));
-per_frame_7=q1 = S; q2 = -1.6 + 0.3*sin(time*0.5); q3 = cv*8; q4 = 0;
-per_frame_8=q5 = 18 + 7*sin(time*0.21) - 5*punch; q6 = 0.6*sin(time*0.6); q7 = 600 - ((time/30) - floor(time/30))*2100; q8 = punch;
+per_frame_4=punch = max(punch*pow(0.88, 60/max(fps, 10)), isbeat);
+per_frame_5=bq = max(bass, bass_att); mq = max(mid, mid_att); tq = max(treb, treb_att);
+per_frame_6=S = S + 0.55 + 0.45*bq + 1.5*punch;
+per_frame_7=cv = 0.6*(-22*0.000121*sin(S*0.011) - 10*0.000729*sin(S*0.027 + 1) - 4*0.003969*sin(S*0.063 + 2));
+per_frame_8=q1 = S; q2 = -1.6 + 0.3*sin(time*0.5); q3 = cv*8; q4 = 0;
+per_frame_9=q5 = 18 + 7*sin(time*0.21) - 5*punch; q6 = 0.6*sin(time*0.6); q7 = 600 - ((time/30) - floor(time/30))*2100; q8 = punch;
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    ret = 0;
