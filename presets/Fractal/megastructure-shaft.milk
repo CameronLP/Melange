@@ -1,0 +1,311 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.800000
+fDecay=0.980000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+fWaveSmoothing=0.500000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=1.000000
+wave_g=1.000000
+wave_b=1.000000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=12
+nMotionVectorsY=9
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+b1n=0.000000
+b2n=0.000000
+b3n=0.000000
+b1x=1.000000
+b2x=1.000000
+b3x=1.000000
+b1ed=0.250000
+wavecode_0_enabled=0
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=1.000000
+wavecode_0_b=1.000000
+wavecode_0_a=1.000000
+wavecode_1_enabled=0
+wavecode_1_samples=512
+wavecode_1_sep=0
+wavecode_1_bSpectrum=0
+wavecode_1_bUseDots=0
+wavecode_1_bDrawThick=1
+wavecode_1_bAdditive=1
+wavecode_1_scaling=1.000000
+wavecode_1_smoothing=0.500000
+wavecode_1_r=1.000000
+wavecode_1_g=1.000000
+wavecode_1_b=1.000000
+wavecode_1_a=1.000000
+wavecode_2_enabled=0
+wavecode_2_samples=512
+wavecode_2_sep=0
+wavecode_2_bSpectrum=0
+wavecode_2_bUseDots=0
+wavecode_2_bDrawThick=1
+wavecode_2_bAdditive=1
+wavecode_2_scaling=1.000000
+wavecode_2_smoothing=0.500000
+wavecode_2_r=1.000000
+wavecode_2_g=1.000000
+wavecode_2_b=1.000000
+wavecode_2_a=1.000000
+wavecode_3_enabled=0
+wavecode_3_samples=512
+wavecode_3_sep=0
+wavecode_3_bSpectrum=0
+wavecode_3_bUseDots=0
+wavecode_3_bDrawThick=1
+wavecode_3_bAdditive=1
+wavecode_3_scaling=1.000000
+wavecode_3_smoothing=0.500000
+wavecode_3_r=1.000000
+wavecode_3_g=1.000000
+wavecode_3_b=1.000000
+wavecode_3_a=1.000000
+shapecode_0_enabled=0
+shapecode_0_sides=4
+shapecode_0_additive=1
+shapecode_0_thickOutline=0
+shapecode_0_textured=0
+shapecode_0_num_inst=1
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.100000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=1.000000
+shapecode_0_a=1.000000
+shapecode_0_r2=1.000000
+shapecode_0_g2=1.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.000000
+shapecode_1_enabled=0
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_thickOutline=0
+shapecode_1_textured=0
+shapecode_1_num_inst=1
+shapecode_1_x=0.500000
+shapecode_1_y=0.500000
+shapecode_1_rad=0.100000
+shapecode_1_ang=0.000000
+shapecode_1_tex_ang=0.000000
+shapecode_1_tex_zoom=1.000000
+shapecode_1_r=1.000000
+shapecode_1_g=1.000000
+shapecode_1_b=1.000000
+shapecode_1_a=1.000000
+shapecode_1_r2=1.000000
+shapecode_1_g2=1.000000
+shapecode_1_b2=1.000000
+shapecode_1_a2=0.000000
+shapecode_1_border_r=1.000000
+shapecode_1_border_g=1.000000
+shapecode_1_border_b=1.000000
+shapecode_1_border_a=0.000000
+shapecode_2_enabled=0
+shapecode_2_sides=4
+shapecode_2_additive=1
+shapecode_2_thickOutline=0
+shapecode_2_textured=0
+shapecode_2_num_inst=1
+shapecode_2_x=0.500000
+shapecode_2_y=0.500000
+shapecode_2_rad=0.100000
+shapecode_2_ang=0.000000
+shapecode_2_tex_ang=0.000000
+shapecode_2_tex_zoom=1.000000
+shapecode_2_r=1.000000
+shapecode_2_g=1.000000
+shapecode_2_b=1.000000
+shapecode_2_a=1.000000
+shapecode_2_r2=1.000000
+shapecode_2_g2=1.000000
+shapecode_2_b2=1.000000
+shapecode_2_a2=0.000000
+shapecode_2_border_r=1.000000
+shapecode_2_border_g=1.000000
+shapecode_2_border_b=1.000000
+shapecode_2_border_a=0.000000
+shapecode_3_enabled=0
+shapecode_3_sides=4
+shapecode_3_additive=1
+shapecode_3_thickOutline=0
+shapecode_3_textured=0
+shapecode_3_num_inst=1
+shapecode_3_x=0.500000
+shapecode_3_y=0.500000
+shapecode_3_rad=0.100000
+shapecode_3_ang=0.000000
+shapecode_3_tex_ang=0.000000
+shapecode_3_tex_zoom=1.000000
+shapecode_3_r=1.000000
+shapecode_3_g=1.000000
+shapecode_3_b=1.000000
+shapecode_3_a=1.000000
+shapecode_3_r2=1.000000
+shapecode_3_g2=1.000000
+shapecode_3_b2=1.000000
+shapecode_3_a2=0.000000
+shapecode_3_border_r=1.000000
+shapecode_3_border_g=1.000000
+shapecode_3_border_b=1.000000
+shapecode_3_border_a=0.000000
+per_frame_init_1=lastbeat = 0;
+per_frame_init_2=punch = 0;
+per_frame_init_3=hue = 0;
+per_frame_init_4=fy = 0; hu = 0;
+per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
+per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
+per_frame_3=lastbeat = if(isbeat, time, lastbeat);
+per_frame_4=punch = max(punch*0.88, isbeat);
+per_frame_5=fy = fy + 0.05 + 0.05*bass_att + 0.2*punch;
+per_frame_6=hu = hu + 0.0008 + 0.002*treb_att + isbeat*0.06;
+per_frame_7=q1 = fy; q2 = hu; q3 = punch; q4 = time; q5 = min(bass_att, 2);
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    ret = 0;
+warp_4=`}
+comp_1=`float h21(float2 p) { float3 q = frac(float3(p.x, p.y, p.x)*0.1031); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }
+comp_2=`float3 camRay(float3 ro, float3 ta, float roll, float2 p, float fl)
+comp_3=`{
+comp_4=`    float3 fw = normalize(ta - ro);
+comp_5=`    float3 rt = normalize(cross(float3(sin(roll), cos(roll), 0), fw));
+comp_6=`    float3 up = cross(fw, rt);
+comp_7=`    return normalize(fw*fl + rt*p.x + up*p.y);
+comp_8=`}float3 hueC(float h) { return 0.5 + 0.5*cos(6.2832*(h + float3(0, 0.33, 0.67))); }
+comp_9=`float bxs(float3 p, float3 b) { float3 q = abs(p) - b; return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0); }
+comp_10=`float panelDepth(float2 c) { return 0.3 + 2.2*h21(c + 4.1)*h21(c + 9.7); }
+comp_11=`float shaft(float3 p)
+comp_12=`{
+comp_13=`    // a square shaft 20 wide, walls covered in protruding panels, corner pipes,
+comp_14=`    // and girders spanning it every 24 units
+comp_15=`    float2 a = abs(p.xz);
+comp_16=`    float u = a.x > a.y ? p.z + 40*sign(p.x) : p.x + 80*sign(p.z);
+comp_17=`    float2 c = floor(float2(u, p.y)/2.5);
+comp_18=`    float2 lc = float2(u, p.y) - c*2.5 - 1.25;
+comp_19=`    float d = (10 - panelDepth(c)) - max(a.x, a.y);
+comp_20=`    d = min(d, min(1.25 - abs(lc.x), 1.25 - abs(lc.y)) + 0.15);
+comp_21=`    d = max(d, 7 - max(a.x, a.y) - 0.0);
+comp_22=`    d = min(d, 10 - max(a.x, a.y) + 0.0) ;
+comp_23=`    d = min(d, length(a - float2(8.3, 8.3)) - 0.9);
+comp_24=`    float yl = p.y - 24*floor(p.y/24 + 0.5);
+comp_25=`    float k = floor(p.y/24 + 0.5);
+comp_26=`    float gz = (h21(float2(k, 3)) > 0.5 ? 1 : -1)*(5 + 3*h21(float2(k, 4)));
+comp_27=`    float gx = (h21(float2(k, 5)) > 0.5 ? 1 : -1)*(5 + 3*h21(float2(k, 6)));
+comp_28=`    d = min(d, bxs(float3(p.x, yl, p.z - gz), float3(10, 0.5, 0.6)));
+comp_29=`    d = min(d, bxs(float3(p.x - gx, yl - 1.6, p.z), float3(0.5, 0.4, 10)));
+comp_30=`    return d;
+comp_31=`}
+comp_32=`
+comp_33=`shader_body
+comp_34=`{
+comp_35=`    // falling down an endless industrial shaft; panel lights pulse down the walls with the beat
+comp_36=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+comp_37=`    float3 ro = float3(2.5*sin(q4*0.11), -q1, 2.5*cos(q4*0.09));
+comp_38=`    float3 ta = ro + float3(3*sin(q4*0.05), -6, 3*cos(q4*0.05));
+comp_39=`    float3 rd = camRay(ro, ta, q4*0.05, p, 1.0);
+comp_40=`
+comp_41=`    float t = 0.05;
+comp_42=`    float hit = 0;
+comp_43=`    float it = 0;
+comp_44=`    for (int i = 0; i < 150; i++) {
+comp_45=`        float d = shaft(ro + rd*t);
+comp_46=`        if (d < 0.0015*t) { hit = 1; break; }
+comp_47=`        t += d*0.8;
+comp_48=`        it += 1;
+comp_49=`        if (t > 160) break;
+comp_50=`    }
+comp_51=`    float3 fogc = hueC(q2)*0.04 + float3(0.01, 0.01, 0.015);
+comp_52=`    float3 col = fogc;
+comp_53=`    if (hit > 0.5) {
+comp_54=`        float3 pos = ro + rd*t;
+comp_55=`
+comp_56=`        float2 e = float2(0.002 + 0.0005*t, 0);
+comp_57=`        float3 n = normalize(float3(shaft(pos + e.xyy) - shaft(pos - e.xyy), shaft(pos + e.yxy) - shaft(pos - e.yxy), shaft(pos + e.yyx) - shaft(pos - e.yyx)));
+comp_58=`        float2 a = abs(pos.xz);
+comp_59=`        float u = a.x > a.y ? pos.z + 40*sign(pos.x) : pos.x + 80*sign(pos.z);
+comp_60=`        float2 c = floor(float2(u, pos.y)/2.5);
+comp_61=`        float3 base = float3(0.3, 0.31, 0.33)*(0.7 + 0.3*h21(c + 1.1));
+comp_62=`        float dif = 0.25 + 0.75*saturate(dot(n, normalize(float3(0.3, 1, 0.2))));
+comp_63=`        float ao = saturate(shaft(pos + n*0.4)/0.4);
+comp_64=`        col = base*dif*(0.35 + 0.65*ao)*(1 - it/220);
+comp_65=`        // lit panels: a band of light sweeps down the shaft and flares on kicks
+comp_66=`        float lit = step(0.72, h21(c + 6.6))*step(abs(n.y), 0.5);
+comp_67=`        float sweep = exp(-abs(frac((pos.y + q4*6)/40) - 0.5)*6);
+comp_68=`        float2 lc = float2(u, pos.y) - c*2.5 - 1.25;
+comp_69=`        float inset = step(max(abs(lc.x), abs(lc.y)), 0.9);
+comp_70=`        col += hueC(q2 + h21(c)*0.25)*lit*inset*(0.25 + 1.2*sweep*q5 + 1.5*q3);
+comp_71=`        col = lerp(col, fogc, 1 - exp(-t*0.02));
+comp_72=`    }
+comp_73=`    ret = 1 - exp(-col*1.8);
+comp_74=`}

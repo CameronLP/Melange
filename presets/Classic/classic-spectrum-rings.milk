@@ -88,7 +88,7 @@ wavecode_0_a=1.000000
 wave_0_per_frame1=t1 = q1*6.2832;
 wave_0_per_point1=a2 = sample*3.1416 - 1.5708;
 wave_0_per_point2=r2 = 0.06 + min(value1*q3*0.2, 0.32);
-wave_0_per_point3=x = 0.5 + r2*cos(a2)*0.6;
+wave_0_per_point3=x = 0.5 + r2*cos(a2);
 wave_0_per_point4=y = 0.5 + r2*sin(a2);
 wave_0_per_point5=r = 0.5 + 0.5*sin(t1 + sample*4);
 wave_0_per_point6=g = 0.5 + 0.5*sin(t1 + sample*4 + 2.094);
@@ -110,7 +110,7 @@ wavecode_1_a=1.000000
 wave_1_per_frame1=t1 = q1*6.2832 + 3.14;
 wave_1_per_point1=a2 = sample*6.2832;
 wave_1_per_point2=r2 = 0.2 + value1*q3*0.06;
-wave_1_per_point3=x = 0.5 + r2*cos(a2)*0.6;
+wave_1_per_point3=x = 0.5 + r2*cos(a2);
 wave_1_per_point4=y = 0.5 + r2*sin(a2);
 wave_1_per_point5=r = 0.5 + 0.5*sin(t1 + 0);
 wave_1_per_point6=g = 0.5 + 0.5*sin(t1 + 0 + 2.094);
