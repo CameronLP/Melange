@@ -2962,6 +2962,233 @@ def _normal(fn):
 
 HUECOL = "float3 hueC(float h) { return 0.5 + 0.5*cos(6.2832*(h + float3(0, 0.33, 0.67))); }"
 
+# ---------------------------------------------------------------- backrooms
+# Endless mono-yellow office maze: wallpaper, damp carpet, drop ceiling with buzzing
+# fluorescent panels that flicker on the beat. Camera walks a hallway and looks around.
+BACK_PRE = H21 + LOOKAT + """
+float bxb(float3 p, float3 b) { float3 q = abs(p) - b; return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0); }
+float edgeW(float3 lp, float2 id, float zdir)
+{
+    // a wall on a cell edge, 5 long, with a doorway at a random spot (or none)
+    float pr = h21(id + zdir*17.3);
+    float door = (h21(id + 5.1 + zdir*3.7) - 0.5)*2.6;
+    float w = bxb(lp - float3(0, 1.4, 0), float3(0.08, 1.45, 2.56));
+    float dw = bxb(lp - float3(0, 1.05, door), float3(0.3, 1.05, 0.55 + 0.6*step(0.75, h21(id + 9.9))));
+    w = max(w, -dw);
+    return pr > 0.35 ? w : 9;
+}
+float backS(float3 p)
+{
+    float2 c = floor(p.xz/5 + 0.5);
+    float3 l = float3(p.x - c.x*5, p.y, p.z - c.y*5);
+    float d = min(p.y, 2.75 - p.y);
+    // walls along z on x-edges
+    d = min(d, edgeW(float3(l.x - 2.5, l.y, l.z), float2(c.x, c.y), 0));
+    d = min(d, edgeW(float3(l.x + 2.5, l.y, l.z), float2(c.x - 1, c.y), 0));
+    // walls along x on z-edges, never across the hallway column
+    float hall = abs(c.x) < 0.5 ? 9 : 0;
+    d = min(d, hall + edgeW(float3(l.z - 2.5, l.y, l.x), float2(c.x, c.y), 1));
+    d = min(d, hall + edgeW(float3(l.z + 2.5, l.y, l.x), float2(c.x, c.y - 1), 1));
+    // square pillars at some corners
+    float3 cp = float3(abs(l.x) - 2.5, l.y, abs(l.z) - 2.5);
+    float pil = bxb(cp - float3(0, 1.4, 0), float3(0.22, 1.45, 0.22));
+    d = min(d, (h21(c + 2.2) > 0.6 && abs(c.x) > 0.5) ? pil : 9);
+    float2 m = 2.55 - abs(l.xz);
+    return min(d, min(m.x, m.y) + 0.3);
+}
+float lampOn(float2 id)
+{
+    float base = step(0.12, h21(id + 1.7));
+    float flick = step(0.88, h21(id + floor(q5*14) + 3.1))*step(0.7, h21(id + 4.4));
+    float beat = step(0.75, h21(id + floor(q1*3)))*q3;
+    return base*(1 - flick)*(1 - 0.85*beat);
+}
+"""
+
+PRESETS["Claude - Backrooms"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["wz = 0; bb = 0;"],
+    frame=BEAT + [
+        "wz = wz + 0.016 + 0.012*bass_att;",
+        "bb = bb + isbeat;",
+        "q1 = bb; q2 = wz; q3 = punch; q4 = min(bass_att, 1.6); q5 = time;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=BACK_PRE,
+    comp="""
+    """ + SCREEN + """
+    float zz = q2;
+    float yaw = 0.55*sin(q5*0.09) + 0.35*sin(q5*0.23);
+    float3 ro = float3(0.35*sin(q5*0.05), 1.55 + 0.025*sin(zz*9), zz);
+    float3 rd = camRay(ro, ro + float3(sin(yaw), -0.04 + 0.04*sin(q5*0.11), cos(yaw)), 0.015*sin(zz*4.5), p, 1.25);
+""" + _march("backS", 140, 45, fac="0.9", eps="0.0008*t + 0.0005") + """
+    float3 fogc = float3(0.42, 0.38, 0.2);
+    float3 col = fogc;
+    if (hit > 0.5) {
+        float3 pos = ro + rd*t;
+""" + _normal("backS") + """
+        // nearest ceiling panel (2.5 grid) lights the room
+        float2 li = floor(pos.xz/2.5);
+        float2 lc = (li + 0.5)*2.5;
+        float on = lampOn(li);
+        float2 l0 = floor(pos.xz/2.5 - 0.5);
+        float lit = 0.16;
+        for (int k = 0; k < 4; k++) {
+            float2 lk = l0 + float2(k - 2*floor(k*0.5), floor(k*0.5));
+            float2 cc = (lk + 0.5)*2.5;
+            float3 lv = float3(cc.x, 2.7, cc.y) - pos;
+            float ll = length(lv);
+            float lam = 0.35 + 0.65*saturate(dot(n, lv/ll));
+            lit += lampOn(lk)*(0.6 + 0.15*q4)*lam/(1 + ll*ll*0.15);
+        }
+        float ao = saturate(backS(pos + n*0.35)/0.35);
+        float3 alb;
+        if (pos.y < 0.01) {
+            // damp carpet
+            float nz = h21(floor(pos.xz*30));
+            float stain = h21(floor(pos.xz*0.4));
+            float sr = length(frac(pos.xz*0.4) - 0.5 + 0.15*sin(pos.zx*3));
+            alb = float3(0.5, 0.45, 0.26)*(0.85 + 0.15*nz)*(1 - 0.18*step(0.75, stain)*smoothstep(0.35, 0.1, sr));
+        } else if (pos.y > 2.74) {
+            // drop ceiling tiles and the panels themselves
+            float2 tg = abs(frac(pos.xz/1.25) - 0.5);
+            alb = float3(0.75, 0.72, 0.6)*(1 - 0.35*step(0.47, max(tg.x, tg.y)));
+            float2 pd = abs(pos.xz - lc);
+            float panel = step(pd.x, 0.3)*step(pd.y, 0.6);
+            alb += panel*float3(1.6, 1.6, 1.4)*(0.08 + on*(0.9 + 0.3*q4));
+            lit = lerp(lit, 1, panel);
+        } else {
+            // yellow wallpaper with faint stripes and a skirting board
+            float u = pos.x*n.z + pos.z*n.x;
+            float st = 0.92 + 0.08*step(0.5, frac(u*3));
+            float dot2 = step(0.8, h21(floor(float2(u*12, pos.y*12))));
+            alb = float3(0.78, 0.7, 0.36)*st*(1 - 0.06*dot2);
+            alb *= 1 - 0.3*step(pos.y, 0.12);
+        }
+        col = alb*lit*(0.45 + 0.55*ao);
+        col = lerp(col, fogc*0.9, 1 - exp(-t*0.045));
+    }
+    // camcorder look: grain, vignette, scanlines
+    col += (h21(uv*texsize.xy + frac(q5*7.3)*100) - 0.5)*0.06;
+    col *= 1 - 0.55*dot(p, p);
+    col *= 0.93 + 0.07*sin(uv.y*texsize.y*1.5708);
+    ret = 1 - exp(-col*1.8);
+"""
+)
+
+# ---------------------------------------------------------------- disco kiss
+# 1995 eurodance-video CGI: a giant chrome lipstick mouth that parts with the bass and
+# puckers on the beat, floating over a scrolling checker floor under rave lasers.
+KISS_PRE = H21 + LOOKAT + "float3 hueC(float h) { return 0.5 + 0.5*cos(6.2832*(h + float3(0, 0.33, 0.67))); }" + """
+float lipD(float3 p, float yc, float ry, float zc, float rz, float s)
+{
+    ry = max(ry, 0.004);
+    rz = max(rz, 0.004);
+    float2 q = float2((p.y - yc)/ry, (p.z - zc)/rz);
+    return (length(q) - 1)*min(ry, rz)*0.8;
+}
+float lips(float3 p)
+{
+    float L = 0.85 - 0.22*q3;
+    float xx = p.x/L;
+    float s = sqrt(saturate(1 - xx*xx));
+    float ax = abs(p.x);
+    float smile = 0.07*xx*xx;
+    float zc = 0.1*xx*xx - 0.12*q3*s;
+    float op = 0.012 + 0.07*q1*s;
+    // upper lip with a cupid's bow
+    float ru = 0.12*s*(1 + 0.35*exp(-(ax - 0.17)*(ax - 0.17)/0.012) - 0.3*exp(-p.x*p.x/0.003));
+    float du = lipD(p, op + smile + ru, ru, zc, 0.13*s + 0.02, s);
+    // fuller lower lip
+    float rl = 0.125*pow(s, 0.8);
+    float dl = lipD(p, -op + smile - rl, rl, zc - 0.01, 0.16*s + 0.02, s);
+    float d = min(du, dl);
+    d = max(d, ax - L);
+    return d;
+}
+float sceneK(float3 p)
+{
+    float a = 0.35*sin(q5*0.23);
+    p = float3(p.x*cos(a) - p.z*sin(a), p.y, p.x*sin(a) + p.z*cos(a));
+    float b = 0.12*sin(q5*0.31);
+    p = float3(p.x*cos(b) - p.y*sin(b), p.x*sin(b) + p.y*cos(b), p.z);
+    return lips(p/1.6)*1.6;
+}
+float3 rave(float3 d)
+{
+    // purple-to-magenta sky, a rotating fan of rainbow lasers, sparkles
+    float3 col = lerp(float3(0.05, 0.0, 0.12), float3(0.5, 0.02, 0.35), saturate(1 - abs(d.y)*2.5));
+    float an = atan2(d.x, d.y + 0.35);
+    float fan = an*7 + q5*0.6 + q2*4;
+    float beam = pow(abs(cos(fan)), 60)*saturate(d.z*2 + 0.3);
+    col += hueC(q2 + an*0.3)*beam*(0.35 + 1.4*q4);
+    float an2 = atan2(d.x, -d.y + 0.2);
+    float beam2 = pow(abs(cos(an2*5 - q5*0.45)), 80)*saturate(d.z*2);
+    col += hueC(q2 + 0.5)*beam2*(0.2 + 0.9*q4);
+    float2 sv = float2(atan2(d.x, d.z), d.y)*90;
+    float2 sg = floor(sv);
+    float2 sf = frac(sv) - 0.5;
+    col += step(0.985, h21(sg))*exp(-dot(sf, sf)*40)*(0.6 + 0.6*sin(q5*4 + h21(sg + 3)*20));
+    return col;
+}
+float3 floorC(float3 ro, float3 rd)
+{
+    float t = (-1.5 - ro.y)/rd.y;
+    float3 pos = ro + rd*t;
+    float2 g = float2(pos.x, pos.z - q6*3);
+    float2 c = floor(g);
+    float ch = (c.x + c.y) - 2*floor((c.x + c.y)*0.5);
+    float3 tile = lerp(float3(0.02, 0.0, 0.05), hueC(q2 + 0.15 + 0.08*h21(c))*0.5, ch);
+    float2 f = abs(frac(g) - 0.5);
+    float edge = exp(-(0.5 - max(f.x, f.y))*40);
+    tile += hueC(q2 + 0.6)*edge*(0.4 + q4);
+    return lerp(tile, rave(rd)*0.6, 1 - exp(-t*0.06));
+}
+"""
+
+PRESETS["Claude - Disco Kiss"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["op = 0; pk = 0; hu = 0; fz = 0;"],
+    frame=BEAT + [
+        "op = max(op*0.85, min(bass_att*0.6, 1.3));",
+        "pk = max(pk*0.9, punch);",
+        "hu = hu + 0.0007 + 0.0015*treb_att + isbeat*0.11;",
+        "fz = fz + 0.01 + 0.02*bass_att;",
+        "q1 = op; q2 = hu; q3 = pk; q4 = min(mid_att*0.6 + punch, 1.6); q5 = time; q6 = fz;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=KISS_PRE,
+    comp="""
+    """ + SCREEN + """
+    float ca = 0.65*sin(q5*0.11);
+    float3 ro = float3(3.7*sin(ca), 0.3 + 0.45*sin(q5*0.07), -3.7*cos(ca));
+    float3 rd = camRay(ro, float3(0, 0, 0), 0.08*sin(q5*0.13), p, 1.7);
+    float3 col = rd.y < -0.01 ? floorC(ro, rd) : rave(rd);
+""" + _march("sceneK", 110, 12, fac="0.9", eps="0.0008*t") + """
+    if (hit > 0.5) {
+        float3 pos = ro + rd*t;
+        float2 e = float2(0.002, 0);
+        float3 n = normalize(float3(sceneK(pos + e.xyy) - sceneK(pos - e.xyy), sceneK(pos + e.yxy) - sceneK(pos - e.yxy), sceneK(pos + e.yyx) - sceneK(pos - e.yyx)));
+        float3 rf = reflect(rd, n);
+        float3 env = rf.y < -0.01 ? floorC(pos, rf) : rave(rf);
+        float fr = 0.25 + 0.75*pow(1 - saturate(dot(n, -rd)), 3);
+        // candy-chrome lipstick: hot pink tint that drifts with the hue
+        float3 tint = lerp(float3(1.0, 0.15, 0.45), hueC(q2 + 0.9), 0.25);
+        col = env*tint*1.6*fr + tint*(0.12 + 0.35*saturate(dot(n, normalize(float3(0.2, 0.7, -0.7)))));
+        col += float3(1, 0.9, 0.95)*pow(saturate(dot(rf, normalize(float3(0.3, 0.8, -0.5)))), 60)*2.5;
+        col += hueC(q2 + 0.3)*pow(saturate(dot(rf, normalize(float3(-0.7, 0.1, -0.6)))), 20)*1.2;
+    }
+    col += float3(1, 0.85, 0.95)*0.12*q3*q3;
+    col *= 0.88 + 0.12*sin(uv.y*texsize.y*1.5708);
+    ret = 1 - exp(-col*1.6);
+"""
+)
+
+
 PRESETS["Claude - Megastructure Shaft"] = dict(
     ps=3,
     init=BEAT_INIT + ["fy = 0; hu = 0;"],
