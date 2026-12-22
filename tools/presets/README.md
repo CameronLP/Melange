@@ -23,6 +23,8 @@ python3 tools/presets/validate.py presets
 tools/presets/render.sh -t "5 15" presets/*/*.milk   # frames in /tmp/milkdrop-render/
 ```
 
+Beat sync: presets built from `make_presets.py` that use the shared `BEAT` lines go through `sync_frame()`, which adds `bq/mq/tq = max(raw, *_att)` envelopes, swaps them in for `bass_att`, `mid_att` and `treb_att`, and scales `max(x*k, …)` decays by `fps`. Write per-frame code with the plain `*_att` names; the generator makes it react on the hit. The machinery remixes get their beat-driven spin, tilt and roll from `BEAT_VIEW` in `make_machinery.py`.
+
 Always look at the rendered frames. projectM falls back silently when a shader fails, and an "OK" only means the code compiled.
 
 `skills/milkdrop-preset-authoring/SKILL.md` is a portable guide for LLMs writing presets. It covers the format, the EEL and HLSL pitfalls, and the techniques used here.
