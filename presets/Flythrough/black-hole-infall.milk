@@ -223,15 +223,14 @@ shapecode_3_border_a=0.000000
 per_frame_init_1=lastbeat = 0;
 per_frame_init_2=punch = 0;
 per_frame_init_3=hue = 0;
-per_frame_init_4=fall = 0; orb = 0;
+per_frame_init_4=orb = 0; dip = 0;
 per_frame_1=vol = (bass_att + mid_att + treb_att)*0.3333;
 per_frame_2=isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);
 per_frame_3=lastbeat = if(isbeat, time, lastbeat);
 per_frame_4=punch = max(punch*0.88, isbeat);
-per_frame_5=fall = fall + 0.0007 + 0.0006*bass_att + 0.004*punch;
-per_frame_6=fall = if(above(fall, 1), 0, fall);
-per_frame_7=orb = orb + 0.002 + 0.006*fall;
-per_frame_8=q1 = fall; q2 = orb; q3 = punch; q4 = time; q5 = min(bass_att, 2);
+per_frame_5=orb = orb + 0.0035 + 0.002*bass_att + 0.012*punch;
+per_frame_6=dip = dip + 0.0011 + 0.0006*bass_att;
+per_frame_7=q1 = orb; q2 = dip; q3 = punch; q4 = time; q5 = min(bass_att, 2);
 warp_1=`shader_body
 warp_2=`{
 warp_3=`    ret = 0;
@@ -264,48 +263,54 @@ comp_25=`}
 comp_26=`
 comp_27=`shader_body
 comp_28=`{
-comp_29=`    // falling towards a black hole: light bends around it, the accretion disk
-comp_30=`    // wraps over and under the shadow, the approaching side blazes brighter
-comp_31=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
-comp_32=`    float f = q1;
-comp_33=`    float rc = 26 - 21*pow(f, 0.7);
-comp_34=`    float an = q2;
-comp_35=`    float3 ro = float3(rc*cos(an), rc*(0.18 - 0.14*f) + 0.6, rc*sin(an));
-comp_36=`    float3 rd = camRay(ro, float3(0, 0, 0), 0.25*sin(q4*0.05) + f*0.5, p, 1.1);
-comp_37=`    float3 pos = ro;
-comp_38=`    float3 v = rd;
-comp_39=`    float3 hv = cross(pos, v);
-comp_40=`    float h2 = dot(hv, hv);
-comp_41=`    float3 col = float3(0, 0, 0);
-comp_42=`    float trans = 1;
-comp_43=`    float esc = 0;
-comp_44=`    for (int i = 0; i < 180; i++) {
-comp_45=`        float r = length(pos);
-comp_46=`        float dt = clamp(0.06*r, 0.02, 1.5);
-comp_47=`        float3 prev = pos;
-comp_48=`        v += -1.5*h2*pos/pow(r, 5)*dt;
-comp_49=`        pos += v*dt;
-comp_50=`        if (prev.y*pos.y < 0) {
-comp_51=`            float3 hp = lerp(prev, pos, prev.y/(prev.y - pos.y));
-comp_52=`            float rr = length(hp.xz);
-comp_53=`            if (rr > 2.6 && rr < 14) {
-comp_54=`                float ph = atan2(hp.z, hp.x);
-comp_55=`                float om = 2.2*pow(rr, -1.5);
-comp_56=`                float sw = 0.55 + 0.45*sin(ph*3 + 10*log(rr) - q4*om*6);
-comp_57=`                sw *= 0.6 + 0.4*sin(ph*7 - 18*log(rr) - q4*om*9 + 1.3);
-comp_58=`                float temp = pow(2.6/rr, 0.75)*(1.1 + 0.25*q5 + 0.6*q3*exp(-(rr - 2.6)));
-comp_59=`                float3 tang = normalize(float3(-hp.z, 0, hp.x));
-comp_60=`                float dop = 1 + 0.65*dot(tang, -normalize(v))*sqrt(2.6/rr);
-comp_61=`                float a = saturate((rr - 2.6)*3)*saturate((14 - rr)*0.4)*(0.55 + 0.45*sw);
-comp_62=`                col += trans*blackbody(temp*dop)*a*min(pow(dop, 3), 3)*0.8;
-comp_63=`                trans *= 1 - a*0.85;
-comp_64=`            }
-comp_65=`        }
-comp_66=`        if (r < 1.0) break;
-comp_67=`        if (r > 60) { esc = 1; break; }
-comp_68=`    }
-comp_69=`    if (esc > 0.5) col += trans*stars(normalize(v));
-comp_70=`    // the thin photon ring at the shadow's edge
-comp_71=`    float fade = smoothstep(0, 0.04, f)*smoothstep(1, 0.95, f);
-comp_72=`    ret = (1 - exp(-col*1.0))*fade;
-comp_73=`}
+comp_29=`    // orbiting a black hole inside its accretion disk: the camera rides along with
+comp_30=`    // the gas, sinks into the glowing disk, passes through it and rises out the
+comp_31=`    // other side; light still bends around the hole
+comp_32=`    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+comp_33=`    float an = q1;
+comp_34=`    float rc = 10.5 + 4*cos(q2*0.7);
+comp_35=`    float sw2 = sin(q2*2);
+comp_36=`    float cy = 5*sign(sw2)*pow(abs(sw2), 1.4);
+comp_37=`    float3 ro = float3(rc*cos(an), cy, rc*sin(an));
+comp_38=`    float3 tg = float3(-sin(an), 0, cos(an));
+comp_39=`    float3 ta = ro + tg*1.6 - normalize(float3(ro.x, 0, ro.z))*3.2 - float3(0, cy*0.35, 0);
+comp_40=`    float3 rd = camRay(ro, ta, 0.15*sin(q4*0.07) - 0.12, p, 1.0);
+comp_41=`    float3 pos = ro;
+comp_42=`    float3 v = rd;
+comp_43=`    float3 hv = cross(pos, v);
+comp_44=`    float h2 = dot(hv, hv);
+comp_45=`    float3 col = float3(0, 0, 0);
+comp_46=`    float trans = 1;
+comp_47=`    float esc = 0;
+comp_48=`    for (int i = 0; i < 240; i++) {
+comp_49=`        float r = length(pos);
+comp_50=`        float rr = length(pos.xz);
+comp_51=`        float H = 0.035*rr + 0.03;
+comp_52=`        float inDisk = step(abs(pos.y), 3*H)*step(2.4, rr)*step(rr, 17);
+comp_53=`        float dt = clamp(0.06*r, 0.03, 1.5);
+comp_54=`        dt = inDisk > 0.5 ? min(dt, 0.08 + 0.025*rr) : dt;
+comp_55=`        if (inDisk > 0.5) {
+comp_56=`            // glowing gas: dense in the midplane, swirling, hotter further in
+comp_57=`            float ph = atan2(pos.z, pos.x);
+comp_58=`            float om = 2.2*pow(rr, -1.5);
+comp_59=`            float swl = 0.55 + 0.45*sin(ph*3 + 10*log(rr) - q4*om*6);
+comp_60=`            swl *= 0.6 + 0.4*sin(ph*7 - 18*log(rr) - q4*om*9 + 1.3 + pos.y*3);
+comp_61=`            swl *= 0.55 + 0.45*sin(rr*9 + sin(ph*5 - q4*om*4)*1.5);
+comp_62=`            float yy = pos.y/H;
+comp_63=`            float rho = exp(-yy*yy)*saturate((rr - 2.4)*2)*saturate((17 - rr)*0.3)*(0.35 + 0.65*swl);
+comp_64=`            float temp = 1.5*pow(2.6/rr, 0.55)*(0.9 + 0.2*q5 + 0.5*q3*exp(-(rr - 2.6)*0.3));
+comp_65=`            float3 tang = float3(-pos.z, 0, pos.x)/rr;
+comp_66=`            float dop = 1 + 0.55*dot(tang, -normalize(v))*sqrt(2.6/rr);
+comp_67=`            float a = 1 - exp(-rho*dt*0.9);
+comp_68=`            col += trans*blackbody(temp*dop)*min(pow(dop, 3), 3)*a*1.3;
+comp_69=`            trans *= 1 - a*0.6;
+comp_70=`            if (trans < 0.01) break;
+comp_71=`        }
+comp_72=`        v += -1.5*h2*pos/pow(r, 5)*dt;
+comp_73=`        pos += v*dt;
+comp_74=`        if (r < 1.0) break;
+comp_75=`        if (r > 60) { esc = 1; break; }
+comp_76=`    }
+comp_77=`    if (esc > 0.5) col += trans*stars(normalize(v));
+comp_78=`    ret = 1 - exp(-col*1.1);
+comp_79=`}

@@ -2424,12 +2424,13 @@ PRESETS["Claude - Gothic Cathedral"] = dict(
 
 PRESETS["Claude - Black Hole Infall"] = dict(
     ps=3,
-    init=BEAT_INIT + ["fall = 0; orb = 0;"],
+    init=BEAT_INIT + ["orb = 0; dip = 0;"],
     frame=BEAT + [
-        "fall = fall + 0.0007 + 0.0006*bass_att + 0.004*punch;",
-        "fall = if(above(fall, 1), 0, fall);",
-        "orb = orb + 0.002 + 0.006*fall;",
-        "q1 = fall; q2 = orb; q3 = punch; q4 = time; q5 = min(bass_att, 2);",
+        # orbit with the gas (faster on bass/kicks); dip slowly swings the camera
+        # down through the disk and up again
+        "orb = orb + 0.0035 + 0.002*bass_att + 0.012*punch;",
+        "dip = dip + 0.0011 + 0.0006*bass_att;",
+        "q1 = orb; q2 = dip; q3 = punch; q4 = time; q5 = min(bass_att, 2);",
     ],
     warp="""
     ret = 0;
@@ -2454,14 +2455,18 @@ float3 stars(float3 d)
 }
 """,
     comp="""
-    // falling towards a black hole: light bends around it, the accretion disk
-    // wraps over and under the shadow, the approaching side blazes brighter
+    // orbiting a black hole inside its accretion disk: the camera rides along with
+    // the gas, sinks into the glowing disk, passes through it and rises out the
+    // other side; light still bends around the hole
     """ + SCREEN + """
-    float f = q1;
-    float rc = 26 - 21*pow(f, 0.7);
-    float an = q2;
-    float3 ro = float3(rc*cos(an), rc*(0.18 - 0.14*f) + 0.6, rc*sin(an));
-    float3 rd = camRay(ro, float3(0, 0, 0), 0.25*sin(q4*0.05) + f*0.5, p, 1.1);
+    float an = q1;
+    float rc = 10.5 + 4*cos(q2*0.7);
+    float sw2 = sin(q2*2);
+    float cy = 5*sign(sw2)*pow(abs(sw2), 1.4);
+    float3 ro = float3(rc*cos(an), cy, rc*sin(an));
+    float3 tg = float3(-sin(an), 0, cos(an));
+    float3 ta = ro + tg*1.6 - normalize(float3(ro.x, 0, ro.z))*3.2 - float3(0, cy*0.35, 0);
+    float3 rd = camRay(ro, ta, 0.15*sin(q4*0.07) - 0.12, p, 1.0);
     float3 pos = ro;
     float3 v = rd;
     float3 hv = cross(pos, v);
@@ -2469,37 +2474,40 @@ float3 stars(float3 d)
     float3 col = float3(0, 0, 0);
     float trans = 1;
     float esc = 0;
-    for (int i = 0; i < 180; i++) {
+    for (int i = 0; i < 240; i++) {
         float r = length(pos);
-        float dt = clamp(0.06*r, 0.02, 1.5);
-        float3 prev = pos;
+        float rr = length(pos.xz);
+        float H = 0.035*rr + 0.03;
+        float inDisk = step(abs(pos.y), 3*H)*step(2.4, rr)*step(rr, 17);
+        float dt = clamp(0.06*r, 0.03, 1.5);
+        dt = inDisk > 0.5 ? min(dt, 0.08 + 0.025*rr) : dt;
+        if (inDisk > 0.5) {
+            // glowing gas: dense in the midplane, swirling, hotter further in
+            float ph = atan2(pos.z, pos.x);
+            float om = 2.2*pow(rr, -1.5);
+            float swl = 0.55 + 0.45*sin(ph*3 + 10*log(rr) - q4*om*6);
+            swl *= 0.6 + 0.4*sin(ph*7 - 18*log(rr) - q4*om*9 + 1.3 + pos.y*3);
+            swl *= 0.55 + 0.45*sin(rr*9 + sin(ph*5 - q4*om*4)*1.5);
+            float yy = pos.y/H;
+            float rho = exp(-yy*yy)*saturate((rr - 2.4)*2)*saturate((17 - rr)*0.3)*(0.35 + 0.65*swl);
+            float temp = 1.5*pow(2.6/rr, 0.55)*(0.9 + 0.2*q5 + 0.5*q3*exp(-(rr - 2.6)*0.3));
+            float3 tang = float3(-pos.z, 0, pos.x)/rr;
+            float dop = 1 + 0.55*dot(tang, -normalize(v))*sqrt(2.6/rr);
+            float a = 1 - exp(-rho*dt*0.9);
+            col += trans*blackbody(temp*dop)*min(pow(dop, 3), 3)*a*1.3;
+            trans *= 1 - a*0.6;
+            if (trans < 0.01) break;
+        }
         v += -1.5*h2*pos/pow(r, 5)*dt;
         pos += v*dt;
-        if (prev.y*pos.y < 0) {
-            float3 hp = lerp(prev, pos, prev.y/(prev.y - pos.y));
-            float rr = length(hp.xz);
-            if (rr > 2.6 && rr < 14) {
-                float ph = atan2(hp.z, hp.x);
-                float om = 2.2*pow(rr, -1.5);
-                float sw = 0.55 + 0.45*sin(ph*3 + 10*log(rr) - q4*om*6);
-                sw *= 0.6 + 0.4*sin(ph*7 - 18*log(rr) - q4*om*9 + 1.3);
-                float temp = pow(2.6/rr, 0.75)*(1.1 + 0.25*q5 + 0.6*q3*exp(-(rr - 2.6)));
-                float3 tang = normalize(float3(-hp.z, 0, hp.x));
-                float dop = 1 + 0.65*dot(tang, -normalize(v))*sqrt(2.6/rr);
-                float a = saturate((rr - 2.6)*3)*saturate((14 - rr)*0.4)*(0.55 + 0.45*sw);
-                col += trans*blackbody(temp*dop)*a*min(pow(dop, 3), 3)*0.8;
-                trans *= 1 - a*0.85;
-            }
-        }
         if (r < 1.0) break;
         if (r > 60) { esc = 1; break; }
     }
     if (esc > 0.5) col += trans*stars(normalize(v));
-    // the thin photon ring at the shadow's edge
-    float fade = smoothstep(0, 0.04, f)*smoothstep(1, 0.95, f);
-    ret = (1 - exp(-col*1.0))*fade;
+    ret = 1 - exp(-col*1.1);
 """,
 )
+
 
 MENGER_PRE = H21 + LOOKAT + """
 float mbox(float3 p, float3 b) { float3 q = abs(p) - b; return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0); }
