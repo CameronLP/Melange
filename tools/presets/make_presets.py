@@ -1,0 +1,1830 @@
+#!/usr/bin/env python3
+"""Generate MilkDrop 2 (.milk) presets from compact specs.
+
+Run:  python3 tools/presets/make_presets.py   -> writes presets/*.milk
+Each preset only lists what differs from BASE; waves/shapes/equations/shaders
+are filled into the full MilkDrop 2 layout (4 custom waves, 4 custom shapes).
+"""
+import re
+from pathlib import Path
+
+from categories import out_path
+
+BASE = dict(
+    fRating=5, fGammaAdj=1.8, fDecay=0.98, fVideoEchoZoom=1, fVideoEchoAlpha=0,
+    nVideoEchoOrientation=0, nWaveMode=0, bAdditiveWaves=1, bWaveDots=0, bWaveThick=1,
+    bModWaveAlphaByVolume=0, bMaximizeWaveColor=1, bTexWrap=1, bDarkenCenter=0,
+    bRedBlueStereo=0, bBrighten=0, bDarken=0, bSolarize=0, bInvert=0,
+    fWaveAlpha=0, fWaveScale=1, fWaveSmoothing=0.5, fWaveParam=0,
+    fModWaveAlphaStart=0.75, fModWaveAlphaEnd=0.95, fWarpAnimSpeed=1, fWarpScale=1,
+    fZoomExponent=1, fShader=0, zoom=1, rot=0, cx=0.5, cy=0.5, dx=0, dy=0, warp=0,
+    sx=1, sy=1, wave_r=1, wave_g=1, wave_b=1, wave_x=0.5, wave_y=0.5,
+    ob_size=0, ob_r=0, ob_g=0, ob_b=0, ob_a=0, ib_size=0, ib_r=0, ib_g=0, ib_b=0, ib_a=0,
+    nMotionVectorsX=12, nMotionVectorsY=9, mv_dx=0, mv_dy=0, mv_l=0.9,
+    mv_r=1, mv_g=1, mv_b=1, mv_a=0,
+    b1n=0, b2n=0, b3n=0, b1x=1, b2x=1, b3x=1, b1ed=0.25,
+)
+WAVE = dict(enabled=0, samples=512, sep=0, bSpectrum=0, bUseDots=0, bDrawThick=1,
+            bAdditive=1, scaling=1, smoothing=0.5, r=1, g=1, b=1, a=1)
+SHAPE = dict(enabled=0, sides=4, additive=1, thickOutline=0, textured=0, num_inst=1,
+             x=0.5, y=0.5, rad=0.1, ang=0, tex_ang=0, tex_zoom=1,
+             r=1, g=1, b=1, a=1, r2=1, g2=1, b2=1, a2=0,
+             border_r=1, border_g=1, border_b=1, border_a=0)
+
+# shared beat detector: vol, isbeat, punch (decays 1 -> 0 after each kick)
+BEAT_INIT = ["lastbeat = 0;", "punch = 0;", "hue = 0;"]
+BEAT = [
+    "vol = (bass_att + mid_att + treb_att)*0.3333;",
+    "isbeat = above(bass, bass_att*1.2 + 0.1)*above(time - lastbeat, 0.3);",
+    "lastbeat = if(isbeat, time, lastbeat);",
+    "punch = max(punch*0.88, isbeat);",
+]
+L3 = "float3(0.3333, 0.3333, 0.3333)"  # luminance-ish weights, written out for projectM's HLSL parser
+
+
+def num(v):
+    return f"{v:.6f}" if isinstance(v, float) else (str(v) if isinstance(v, int) else v)
+
+
+def eel(line):
+    """EEL (MilkDrop's equation language) has no frac(); HLSL does. Rewrite
+    frac(X) as (X - floor(X)) so equations can use it like shaders do."""
+    while True:
+        j = line.find("frac(")
+        if j < 0 or (j > 0 and (line[j - 1].isalnum() or line[j - 1] == "_")):
+            return line
+        depth, m = 1, j + 5
+        while depth:
+            depth += (line[m] == "(") - (line[m] == ")")
+            m += 1
+        arg = line[j + 5:m - 1]
+        line = line[:j] + f"(({arg}) - floor({arg}))" + line[m:]
+
+
+def render(spec):
+    p = {**BASE, **spec.get("base", {})}
+    ps = spec.get("ps", 2)
+    out = ["MILKDROP_PRESET_VERSION=201", f"PSVERSION={ps}", f"PSVERSION_WARP={ps}",
+           f"PSVERSION_COMP={ps}", "[preset00]"]
+    out += [f"{k}={int(v) if re.match(r'[nb][A-Z]', k) else num(float(v))}" for k, v in p.items()]
+    waves = spec.get("waves", [])
+    for i in range(4):
+        w = {**WAVE, **(waves[i] if i < len(waves) else {})}
+        if i < len(waves):
+            w["enabled"] = 1
+        for k in WAVE:
+            v = w[k]
+            out.append(f"wavecode_{i}_{k}={num(float(v)) if k in ('scaling','smoothing','r','g','b','a') else int(v)}")
+        for j, ln in enumerate(w.get("per_frame", []), 1):
+            out.append(f"wave_{i}_per_frame{j}={eel(ln)}")
+        for j, ln in enumerate(w.get("per_point", []), 1):
+            out.append(f"wave_{i}_per_point{j}={eel(ln)}")
+    shapes = spec.get("shapes", [])
+    for i in range(4):
+        s = {**SHAPE, **(shapes[i] if i < len(shapes) else {})}
+        if i < len(shapes):
+            s["enabled"] = 1
+        for k in SHAPE:
+            v = s[k]
+            ints = ("enabled", "sides", "additive", "thickOutline", "textured", "num_inst")
+            out.append(f"shapecode_{i}_{k}={int(v) if k in ints else num(float(v))}")
+        for j, ln in enumerate(s.get("per_frame", []), 1):
+            out.append(f"shape_{i}_per_frame{j}={eel(ln)}")
+    for key, name in (("init", "per_frame_init_"), ("frame", "per_frame_"), ("pixel", "per_pixel_")):
+        for j, ln in enumerate(spec.get(key, []), 1):
+            out.append(f"{name}{j}={eel(ln)}")
+    for key in ("warp", "comp"):
+        pre = wrap_noise(spec.get(key + "_pre", "").strip("\n"))
+        body = (pre.split("\n") + [""] if pre else []) + ["shader_body", "{"] + wrap_noise(spec[key].strip("\n")).split("\n") + ["}"]
+        for j, ln in enumerate(body, 1):
+            out.append(f"{key}_{j}=`{ln}")
+    return "\n".join(out) + "\n"
+
+
+
+def wrap_noise(code):
+    """projectM 3.1 clamps the noise textures (MilkDrop wraps them). Wrap every
+    noise lookup's coordinate in frac() so presets tile the same in both."""
+    out, i = [], 0
+    key = "tex2D(sampler_"
+    while True:
+        j = code.find(key, i)
+        if j < 0:
+            out.append(code[i:]); break
+        k = j + len(key)
+        name_end = code.find(",", k)
+        name = code[k:name_end]
+        if "noise" not in name:
+            out.append(code[i:k]); i = k; continue
+        # find the coordinate argument: from after the comma to the matching ')'
+        depth, m = 1, name_end + 1
+        while depth:
+            c = code[m]
+            depth += (c == "(") - (c == ")")
+            m += 1
+        arg = code[name_end + 1:m - 1].strip()
+        out.append(code[i:name_end + 1] + " frac(" + arg + "))")
+        i = m
+    return "".join(out)
+
+def rainbow(var, phase="0"):
+    """per-point r/g/b lines cycling through the hue wheel."""
+    return [f"r = 0.5 + 0.5*sin({var} + {phase});",
+            f"g = 0.5 + 0.5*sin({var} + {phase} + 2.094);",
+            f"b = 0.5 + 0.5*sin({var} + {phase} + 4.189);"]
+
+
+PRESETS = {}
+
+# ---------------------------------------------------------------- cool ones
+PRESETS["Claude - Ferrofluid Bloom"] = dict(
+    base=dict(zoom=0.985, fDecay=0.98),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "hue = hue + 0.001 + isbeat*0.03;",
+        "zoom = 0.985 - 0.02*punch;",
+        "rot = 0.02*sin(time*0.13) + 0.01*(treb_att - 1);",
+        "q1 = hue; q2 = punch; q3 = vol;",
+        "q4 = sin(time*0.3); q5 = cos(time*0.23);",
+    ],
+    pixel=["rot = rot + 0.06*max(0.5 - rad, 0)*(1 + q2);"],
+    waves=[
+        dict(samples=512, smoothing=0.7,
+             per_frame=["t1 = 0.10 + 0.05*q2;"],
+             per_point=["a2 = sample*6.2832;", "r2 = t1 + value1*0.22;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                        "r = 0.9; g = 0.95; b = 1; a = 0.9;"]),
+        dict(samples=256, bSpectrum=1, smoothing=0.2,
+             per_point=["a2 = sample*6.2832 + time*0.2;", "r2 = 0.05 + min(value1, 1.2)*0.3;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                        "r = 0.6; g = 0.7; b = 1; a = 0.6;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret = lerp(ret, GetBlur1(uv), 0.25);
+    ret = ret*0.985 - 0.003;
+""",
+    comp=f"""
+    // treat brightness as a height map and light it like polished liquid metal
+    float2 d = texsize.zw*3;
+    float hx = dot(GetBlur1(uv + float2(d.x, 0)) - GetBlur1(uv - float2(d.x, 0)), {L3});
+    float hy = dot(GetBlur1(uv + float2(0, d.y)) - GetBlur1(uv - float2(0, d.y)), {L3});
+    float3 n = normalize(float3(-hx*24, -hy*24, 1));
+    float3 L = normalize(float3(q4, q5, 0.8));
+    float diff = saturate(dot(n, L));
+    float3 rf = 2*dot(n, L)*n - L;   // reflect(-L, n), written out
+    float spec = pow(saturate(rf.z), 24);
+    float h = dot(GetBlur1(uv), {L3});
+    float3 base = lerp(float3(0.02, 0.02, 0.05), float3(0.35, 0.4, 0.55), saturate(h*2));
+    float3 tint = 0.5 + 0.5*cos(6.2832*(q1 + float3(0, 0.33, 0.67)));
+    ret = base*diff + spec*lerp(float3(1, 1, 1), tint, 0.6)*(0.8 + q2);
+    ret += tex2D(sampler_main, uv).xyz*tint*0.25;
+""",
+)
+
+PRESETS["Claude - Hyperspace Tunnel"] = dict(
+    base=dict(zoom=1.0, fDecay=0.96),
+    init=BEAT_INIT + ["tun = 0;"],
+    frame=BEAT + [
+        "hue = hue + 0.002 + isbeat*0.05;",
+        "tun = tun + 0.006 + 0.02*bass_att + 0.04*punch;",
+        "dx = 0.003*sin(time*0.4);",
+        "q1 = hue; q2 = punch; q3 = vol;",
+        "q4 = time*0.03; q5 = tun;",
+    ],
+    pixel=["dy = 0.004*sin(x*18 + time*1.7);", "dx = dx + 0.003*cos(y*14 - time*1.3);"],
+    waves=[
+        dict(per_frame=["t1 = q1*6.2832;"],
+             per_point=["x = sample;", "y = 0.3 + value1*0.35;"] + rainbow("t1 + sample*6", "0") + ["a = 1;"]),
+        dict(per_frame=["t1 = q1*6.2832 + 3.14;"],
+             per_point=["x = sample;", "y = 0.7 + value2*0.35;"] + rainbow("t1 + sample*6", "0") + ["a = 1;"]),
+    ],
+    shapes=[
+        dict(sides=4, num_inst=12, rad=0.012, a=1, a2=1,
+             per_frame=["x = rand(1000)*0.001;", "y = rand(1000)*0.001;",
+                        "rad = 0.005 + 0.015*q2;", "a = 0.3 + 0.7*q2; a2 = a;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret = lerp(ret, GetBlur1(uv), 0.15);
+    ret = ret*0.965 - 0.003;
+""",
+    comp=f"""
+    // wrap the feedback image around the inside of an infinite tube
+    float2 p = (uv - 0.5)*aspect.xy;
+    float r = length(p) + 0.0001;
+    float a = atan2(p.y, p.x)/6.2832;
+    float s = a*4 + q4;
+    float2 t;
+    t.x = abs(frac(s*0.5)*2 - 1);
+    t.y = abs(frac((0.3/r + q5)*0.5)*2 - 1);
+    ret = tex2D(sampler_main, t).xyz + GetBlur2(t)*0.6;
+    ret *= saturate(r*3);                                 // depth fog
+    ret += float3(0.6, 0.75, 1)*0.012/(r + 0.01)*(0.5 + q3);  // light at the end
+    ret = 1 - exp(-ret*1.6);
+""",
+)
+
+PRESETS["Claude - Acid Lattice"] = dict(
+    base=dict(zoom=1.0, fDecay=0.98),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "hue = hue + 0.003 + isbeat*0.1;",
+        "rot = 0.004*sin(time*0.17);",
+        "zoom = 1.004 + 0.02*punch;",
+        "q1 = hue; q2 = punch; q3 = vol;",
+    ],
+    pixel=["dx = 0.006*sin(y*31.4 + time*1.3)*(1 + q2);",
+           "dy = 0.006*cos(x*31.4 - time*1.1)*(1 + q2);"],
+    waves=[
+        dict(bSpectrum=1, samples=256, smoothing=0.3,
+             per_point=["x = sample;", "y = 0.12 + min(value1, 1.5)*0.3;", "r = 1; g = 0.2; b = 0.9; a = 1;"]),
+        dict(per_point=["x = 0.5 + value1*0.35;", "y = sample;", "r = 0.1; g = 1; b = 0.5; a = 1;"]),
+    ],
+    shapes=[
+        dict(sides=4, border_a=1, a=0, a2=0,
+             per_frame=["rad = 0.12 + 0.12*q2;", "ang = time*0.7;",
+                        "border_r = 0.5 + 0.5*sin(q1*6.28); border_g = 0.5 + 0.5*sin(q1*6.28 + 2); border_b = 1;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret += (ret - GetBlur1(uv))*0.25;
+    ret = lerp(ret, ret.yzx, 0.03);
+    ret = ret*0.975 - 0.004;
+""",
+    comp=f"""
+    // quad mirror, then remap brightness through a cycling cosine palette
+    float2 m = abs(uv - 0.5) + 0.5;
+    float3 c = tex2D(sampler_main, m).xyz;
+    float lum = dot(c, {L3}) + dot(GetBlur1(m), {L3})*0.5;
+    float3 pal = 0.5 + 0.5*cos(6.2832*(lum*2 + q1 + float3(0, 0.33, 0.67)));
+    ret = pal*saturate(lum*3) + c*0.3;
+""",
+)
+
+PRESETS["Claude - Solar Corona"] = dict(
+    base=dict(zoom=1.035, fDecay=0.97),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "zoom = 1.03 + 0.01*(bass_att - 1);",
+        "rot = 0.006*sin(time*0.11);",
+        "q2 = punch; q3 = vol;",
+    ],
+    pixel=["zoom = zoom + 0.02*sin(ang*7 + time*0.8)*rad;",
+           "rot = rot + 0.01*sin(ang*3 - time*0.5)*rad;"],
+    waves=[
+        dict(samples=512, smoothing=0.3,
+             per_frame=["t1 = 0.125;"],
+             per_point=["a2 = sample*6.2832;", "r2 = t1 + abs(value1)*0.12;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                        "r = 1; g = 1; b = 1; a = 1;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret = lerp(ret, GetBlur1(uv), 0.3);
+    ret = ret*0.97 - 0.003;
+""",
+    comp=f"""
+    // fire palette with an eclipsed sun in the middle (fixed size: it doesn't pulse)
+    float v = dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6;
+    float3 fire = saturate(float3(v*3, v*3 - 1, v*3 - 2));
+    float r = length((uv - 0.5)*aspect.xy);
+    float R = 0.12;
+    float disk = 1 - smoothstep(R - 0.004, R + 0.004, r);
+    ret = fire*(1 - disk) + disk*float3(0.02, 0.01, 0);
+    ret += float3(1, 0.8, 0.5)*exp(-abs(r - R)*180)*1.2;
+""",
+)
+
+PRESETS["Claude - Bioluminescent Drift"] = dict(
+    base=dict(zoom=1.0, fDecay=0.985),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "dy = -0.0025;",
+        "rot = 0.002*sin(time*0.1);",
+        "q2 = punch; q3 = vol;",
+        "q4 = 0.5 + 0.25*sin(time*0.11); q5 = 0.5 + 0.22*cos(time*0.07);",
+    ],
+    waves=[
+        dict(bUseDots=1, bDrawThick=1, samples=512, smoothing=0.1,
+             per_frame=["t1 = time*0.013; t2 = time*0.021;"],
+             per_point=["x = frac(sample*7.31 + t1 + value1*0.02);",
+                        "y = frac(sample*3.17 + t2);",
+                        "r = 0.2 + 0.3*sin(sample*40); g = 0.9; b = 1;",
+                        "a = min(abs(value1)*3, 1);"]),
+        dict(samples=256, smoothing=0.8,
+             per_frame=["t1 = q4; t2 = q5;"],
+             per_point=["x = t1 + 0.04*sin(sample*9 + time*2)*sample + value1*0.05*sample;",
+                        "y = t2 - 0.08 - sample*0.3;",
+                        "r = 0.6; g = 0.3; b = 1; a = 0.7*(1 - sample);"]),
+    ],
+    shapes=[
+        dict(sides=40, rad=0.08, r=0.4, g=1, b=1, a=0.35, r2=0.2, g2=0.3, b2=1, a2=0,
+             border_a=0.4, border_r=0.6, border_g=1, border_b=1,
+             per_frame=["x = q4; y = q5;", "rad = 0.06 + 0.04*q2 + 0.01*sin(time*3);"]),
+    ],
+    warp=f"""
+    // gentle curl flow, like drifting water
+    float2 d = texsize.zw*10;
+    float hx = dot(GetBlur2(uv + float2(d.x, 0)) - GetBlur2(uv - float2(d.x, 0)), {L3});
+    float hy = dot(GetBlur2(uv + float2(0, d.y)) - GetBlur2(uv - float2(0, d.y)), {L3});
+    ret = tex2D(sampler_main, uv + float2(-hy, hx)*0.01).xyz;
+    ret = ret*0.985 - 0.002;
+""",
+    comp="""
+    ret = tex2D(sampler_main, uv).xyz + GetBlur2(uv)*0.9;
+    ret *= float3(0.55, 1, 1.15);
+    ret = 1 - exp(-ret*1.6);
+    ret *= 1 - 1.2*dot(uv - 0.5, uv - 0.5);
+""",
+)
+
+PRESETS["Claude - Glitch Prism"] = dict(
+    base=dict(zoom=1.02, rot=0.01, fDecay=0.97),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "hue = hue + 0.004 + isbeat*0.15;",
+        "zoom = 1.02 + 0.04*punch;",
+        "rot = 0.01 + 0.04*punch*sign(sin(lastbeat*13));",
+        "dx = 0.01*punch*sin(time*50);",
+        "q1 = hue; q2 = punch;",
+    ],
+    waves=[
+        dict(per_frame=["t1 = q1*6.2832;"],
+             per_point=["x = sample;", "y = 0.5 + value1*0.4;"] + rainbow("t1", "sample*3") + ["a = 1;"]),
+    ],
+    shapes=[
+        dict(sides=3, num_inst=3, border_a=1, a=0.15, a2=0,
+             per_frame=["rad = 0.1 + 0.08*instance + 0.06*q2;",
+                        "ang = time*(0.3 + 0.2*instance)*if(equal(instance, 1), -1, 1);",
+                        "r = 0.5 + 0.5*sin(q1*6.28 + instance*2); g = 0.5 + 0.5*sin(q1*6.28 + instance*2 + 2); b = 1;",
+                        "border_r = r; border_g = g; border_b = b;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret += (ret - GetBlur1(uv))*0.3;
+    ret = ret*0.97 - 0.004;
+""",
+    comp="""
+    // datamosh blocks + RGB split + scanlines, all driven by the beat
+    float2 cells = float2(24, 14);
+    float2 b = floor(uv*cells)/cells;
+    float n = frac(sin(dot(b + floor(time*8), float2(12.9898, 78.233)))*43758.5453);
+    float2 u2 = uv + float2((n - 0.5)*0.12*q2*step(0.55, n), 0);
+    float o = 0.004 + 0.02*q2;
+    ret.x = tex2D(sampler_main, u2 + float2(o, 0)).x;
+    ret.y = tex2D(sampler_main, u2).y;
+    ret.z = tex2D(sampler_main, u2 - float2(o, 0)).z;
+    ret += GetBlur1(u2)*0.4;
+    ret *= 0.85 + 0.15*sin(uv.y*texsize.y*1.5);
+""",
+)
+
+# ------------------------------------------- iTunes-classic style (smoky, rainbow, mirrored)
+CLASSIC_COMP = """
+    // soft glow, slow rainbow wash, horizontal mirror like the old desktop visualizers
+    float2 m = float2(0.5 - abs(uv.x - 0.5), uv.y);
+    ret = tex2D(sampler_main, m).xyz + GetBlur1(m)*0.5 + GetBlur2(m)*0.4;
+    ret = 1 - exp(-ret*1.5);
+"""
+CLASSIC_WARP = """
+    // smoke: blend toward blur so trails billow and soften
+    ret = lerp(tex2D(sampler_main, uv).xyz, GetBlur1(uv), 0.45);
+    ret = ret*0.972 - 0.002;
+"""
+
+PRESETS["Classic - Smoke Lines"] = dict(
+    base=dict(zoom=1.02, warp=1.2, fWarpAnimSpeed=0.8, fWarpScale=1.5),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002;", "zoom = 1.02 + 0.015*punch;", "q1 = hue;"],
+    waves=[
+        dict(smoothing=0.75, per_frame=["t1 = q1*6.2832;"],
+             per_point=["x = sample;", "y = 0.5 + value1*0.3;"] + rainbow("t1", "0") + ["a = 1;"]),
+        dict(smoothing=0.75, per_frame=["t1 = q1*6.2832 + 2.5;"],
+             per_point=["x = sample;", "y = 0.5 - value2*0.3;"] + rainbow("t1", "0") + ["a = 1;"]),
+    ],
+    warp=CLASSIC_WARP,
+    comp=CLASSIC_COMP,
+)
+
+PRESETS["Classic - Twin Spinners"] = dict(
+    base=dict(zoom=1.03, rot=0.02, warp=0.6),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0015 + isbeat*0.02;",
+                  "rot = 0.02 + 0.02*(treb_att - 1);", "zoom = 1.03 + 0.02*punch;",
+                  "q1 = hue; q6 = time*0.7;"],
+    waves=[
+        dict(smoothing=0.6, per_frame=["t1 = q6; t2 = q1*6.2832;"],
+             per_point=["s = (sample - 0.5)*0.9; v = value1*0.15;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "0") + ["a = 1;"]),
+        dict(smoothing=0.6, per_frame=["t1 = -q6*1.3; t2 = q1*6.2832 + 3.14;"],
+             per_point=["s = (sample - 0.5)*0.9; v = value2*0.15;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "0") + ["a = 1;"]),
+    ],
+    warp=CLASSIC_WARP,
+    comp="""
+    ret = tex2D(sampler_main, uv).xyz + GetBlur1(uv)*0.5 + GetBlur2(uv)*0.4;
+    ret = 1 - exp(-ret*1.5);
+""",
+)
+
+PRESETS["Classic - Ring Pulse"] = dict(
+    base=dict(zoom=1.04, fDecay=0.97),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.08;", "rot = 0.005*sin(time*0.2);",
+                  "q1 = hue; q2 = punch;"],
+    waves=[
+        dict(bUseDots=1, samples=256, smoothing=0.5, per_frame=["t1 = q1*6.2832;"],
+             per_point=["a2 = sample*6.2832;", "r2 = 0.15 + value1*0.08;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6.2832") + ["a = 1;"]),
+    ],
+    shapes=[
+        dict(sides=48, a=0, a2=0, border_a=1, thickOutline=1,
+             per_frame=["rad = 0.05 + 0.25*(1 - q2);", "border_a = q2;",
+                        "border_r = 0.6 + 0.4*sin(q1*6.28); border_g = 0.6 + 0.4*sin(q1*6.28 + 2); border_b = 0.6 + 0.4*sin(q1*6.28 + 4);"]),
+    ],
+    warp=CLASSIC_WARP,
+    comp="""
+    // four-way mirror, pastel glow
+    float2 m = abs(uv - 0.5) + 0.5;
+    ret = tex2D(sampler_main, m).xyz + GetBlur1(m)*0.6 + GetBlur2(m)*0.4;
+    ret = 1 - exp(-ret*1.4);
+    ret = lerp(ret, float3(1, 1, 1)*dot(ret, float3(0.3333, 0.3333, 0.3333)), 0.15);
+""",
+)
+
+PRESETS["Classic - Lava Ribbons"] = dict(
+    base=dict(zoom=1.0, dy=-0.003, warp=2.0, fWarpAnimSpeed=0.6, fWarpScale=2.0),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0015;", "warp = 1.5 + 1.5*mid_att;", "q1 = hue;"],
+    waves=[
+        dict(smoothing=0.8, per_frame=[f"t1 = q1*6.2832 + {k*2.1};", f"t3 = {0.25 + k*0.25};"],
+             per_point=[f"x = sample;",
+                        f"y = t3 + 0.08*sin(sample*{6+k*3} + time*{0.7+k*0.3}) + value1*0.12;"]
+                       + rainbow("t1", "sample*2") + ["a = 0.9;"])
+        for k in range(3)
+    ],
+    warp=CLASSIC_WARP,
+    comp=CLASSIC_COMP,
+)
+
+
+HASH = "float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7)))*43758.5453); }"
+GLOW_COMP = """
+    ret = tex2D(sampler_main, uv).xyz + GetBlur1(uv)*0.5 + GetBlur2(uv)*0.4;
+"""
+
+# ---------------------------------------------------------------- flying through stuff
+PRESETS["Claude - City Lights Flyover"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["px = 0; pz = 0.5; hd = 0; yaw = 0; turnq = 0; lastturn = 0;"],
+    frame=BEAT + [
+        # streets run along integer x and z; hd = heading 0:+z 1:+x 2:-z 3:-x
+        "spd = 0.02 + 0.018*bass_att + 0.04*punch;",
+        "turnq = if(equal(turnq, 0)*(isbeat*below(rand(100), 35) + above(time - lastturn, 7)), if(below(rand(100), 50), -1, 1), turnq);",
+        "hx = equal(hd, 1) - equal(hd, 3); hz = equal(hd, 0) - equal(hd, 2);",
+        "along = px*hx + pz*hz; nexti = floor(along) + 1;",
+        "xing = above(along + spd, nexti)*bnot(equal(turnq, 0));",
+        "d1 = if(xing, nexti - along, spd);",
+        "px = px + hx*d1; pz = pz + hz*d1;",
+        "hd = if(xing, (hd + turnq + 4) % 4, hd);",
+        "lastturn = if(xing, time, lastturn); turnq = if(xing, 0, turnq);",
+        "hx = equal(hd, 1) - equal(hd, 3); hz = equal(hd, 0) - equal(hd, 2);",
+        "d2 = if(xing, spd - d1, 0);",
+        "px = px + hx*d2; pz = pz + hz*d2;",
+        "px = if(equal(hx, 0), floor(px + 0.5), px); pz = if(equal(hz, 0), floor(pz + 0.5), pz);",
+        "dyaw = hd*1.5708 - yaw; dyaw = dyaw - 6.2832*floor((dyaw + 3.1416)/6.2832);",
+        "yaw = yaw + dyaw*0.1;",
+        "bob = sin(time*0.13);",
+        "q1 = px; q2 = 0.35 + 0.5*bob*bob; q3 = pz; q4 = yaw; q5 = -dyaw*0.25;",
+    ],
+    warp_pre=HASH + """
+float bh(float2 id) { float h = hash(id); return (h < 0.12) ? 0.0 : 0.4 + 3.5*h*h; }
+float map(float3 pos)
+{
+    float2 q = frac(pos.xz) - 0.5;
+    float h = bh(floor(pos.xz));
+    float3 d = abs(float3(q.x, pos.y - h*0.5, q.y)) - float3(0.3, h*0.5, 0.3);
+    float b = length(max(d, 0)) + min(max(d.x, max(d.y, d.z)), 0);
+    return min(b, pos.y);
+}""",
+    warp="""
+    // camera drives the street grid (streets on integer x/z), banking into each turn
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float roll = q5;
+    p = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+    float3 ro = float3(q1, q2, q3);
+    float3 fw = float3(sin(q4), 0, cos(q4));
+    float3 rt = float3(cos(q4), 0, -sin(q4));
+    float3 rd = normalize(fw*1.3 + rt*p.x + float3(0, 1, 0)*(p.y - 0.12));
+    float t = 0.05;
+    float3 pos = ro;
+    for (int i = 0; i < 80; i++) {
+        pos = ro + rd*t;
+        float d = map(pos);
+        if (d < 0.002 || t > 28) break;
+        t += min(d, 0.2 + t*0.03);
+    }
+    float3 col = lerp(float3(0.10, 0.03, 0.16), float3(0.01, 0.01, 0.04), saturate(rd.y*3));
+    col += step(0.997, hash(floor(p*300)))*0.6*saturate(rd.y*4);
+    if (t < 28) {
+        float2 id = floor(pos.xz);
+        float h = bh(id);
+        if (pos.y < 0.004) {
+            // streets with two lanes of traffic each way
+            float sx = frac(pos.x + 0.5) - 0.5;
+            float sz = frac(pos.z + 0.5) - 0.5;
+            float onX = step(abs(sx), 0.18);
+            float onZ = step(abs(sz), 0.18);
+            col = float3(0.03, 0.03, 0.06);
+            float dir = sign(sx);
+            float k = pos.z*3 + dir*time*3;
+            float car = step(0.8, hash(float2(floor(k), floor(pos.x + 0.5) + dir)))*step(0.3, frac(k));
+            float lane = 1 - smoothstep(0.02, 0.05, abs(abs(sx) - 0.08));
+            col += onX*lane*car*lerp(float3(1, 0.15, 0.1), float3(1, 0.95, 0.8), step(0, dir))*1.5;
+            float dir2 = sign(sz);
+            float k2 = pos.x*3 + dir2*time*2.4;
+            float car2 = step(0.82, hash(float2(floor(k2), floor(pos.z + 0.5)*3 + dir2)))*step(0.3, frac(k2));
+            float lane2 = 1 - smoothstep(0.02, 0.05, abs(abs(sz) - 0.08));
+            col += onZ*lane2*car2*float3(0.6, 0.5, 1)*1.2;
+            col += onX*(1 - smoothstep(0.004, 0.01, abs(sx)))*step(0.5, frac(pos.z*4))*0.15;
+        } else {
+            // towers: lit windows (blue + some warm), red roof beacons
+            float2 q = frac(pos.xz) - 0.5;
+            float u = (abs(q.x) > abs(q.y)) ? pos.z : pos.x;
+            float2 w = float2(u*10, pos.y*7);
+            float2 wf = frac(w);
+            float win = step(0.25, wf.x)*step(wf.x, 0.75)*step(0.3, wf.y)*step(wf.y, 0.8);
+            float lit = step(0.55, hash(floor(w) + id*17.3));
+            float3 wc = lerp(float3(0.35, 0.45, 1.0), float3(1.0, 0.75, 0.45), step(0.8, hash(floor(w) + id*3.1)));
+            col = float3(0.03, 0.02, 0.07) + win*lit*wc*(0.8 + 0.6*bass);
+            float beacon = step(h - 0.005, pos.y)*(1 - smoothstep(0.03, 0.06, length(q)))*step(0.5, frac(time*0.8 + hash(id)))*step(2.0, h);
+            col += beacon*float3(2, 0.2, 0.2);
+        }
+        col = lerp(float3(0.12, 0.05, 0.2), col, exp(-t*0.09));
+    }
+    ret = lerp(col, tex2D(sampler_main, uv).xyz, 0.35);
+""",
+    comp=GLOW_COMP,
+)
+
+PRESETS["Claude - Starfield Warp"] = dict(
+    base=dict(zoom=1.04, fDecay=1.0),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.001 + isbeat*0.05;",
+                  "zoom = 1.035 + 0.03*bass_att + 0.15*punch;",
+                  "rot = 0.003*sin(time*0.1);", "q1 = hue; q3 = punch;"],
+    pixel=["zoom = zoom + 0.08*rad;"],
+    warp="""
+    // stars are born as single pixels; the outward zoom stretches them into streaks
+    ret = tex2D(sampler_main, uv).xyz*0.965 - 0.002;
+    float2 cell = floor(uv*texsize.xy/2);
+    float3 hq = frac(float3(cell.xy, frac(time*7.31)*311)*0.1031);
+    hq += dot(hq, hq.yzx + 33.33);
+    float n = frac((hq.x + hq.y)*hq.z);
+    float rr = length((uv - 0.5)*aspect.xy);
+    float3 sc = lerp(float3(0.6, 0.8, 1), 0.5 + 0.5*cos(6.2832*(q1 + float3(0, 0.33, 0.67))), 0.6);
+    ret += sc*step(0.9985 - 0.002*q3, n)*saturate(rr*6)*2;
+""",
+    comp="""
+    float2 c = uv - 0.5;
+    ret.x = tex2D(sampler_main, 0.5 + c*1.006).x;
+    ret.y = tex2D(sampler_main, uv).y;
+    ret.z = tex2D(sampler_main, 0.5 + c*0.994).z;
+    ret += GetBlur1(uv)*0.8 + GetBlur2(uv)*0.5;
+    ret += float3(0.5, 0.6, 1)*0.004/(length(c*aspect.xy) + 0.01)*(1 + 2*q3);
+""",
+)
+
+PRESETS["Claude - Neon Grid Flyover"] = dict(
+    base=dict(fDecay=0.9),
+    init=BEAT_INIT + ["fly = 0;"],
+    frame=BEAT + ["hue = hue + 0.0015 + isbeat*0.1;",
+                  "fly = fly + 0.03 + 0.04*bass_att + 0.1*punch;", "q1 = fly; q2 = hue; q3 = punch;"],
+    waves=[dict(smoothing=0.6, per_frame=["t1 = q2*6.2832;"],
+                per_point=["x = sample;", "y = 0.84 + value1*0.08;"] + rainbow("t1", "sample*4") + ["a = 0.8;"])],
+    warp="""
+    ret = lerp(tex2D(sampler_main, uv).xyz, GetBlur1(uv), 0.3)*0.88 - 0.004;
+""",
+    comp="""
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float hz = 0.02;
+    float3 hc = 0.5 + 0.5*cos(6.2832*(q2 + float3(0, 0.33, 0.67)));
+    float3 hc2 = 0.5 + 0.5*cos(6.2832*(q2 + 0.5 + float3(0, 0.33, 0.67)));
+    float3 col = lerp(float3(0.10, 0.02, 0.15), float3(0.01, 0.0, 0.04), saturate((p.y - hz)*3));
+    // striped sun
+    float2 sp = p - float2(0, hz + 0.16);
+    float sr = length(sp);
+    float stripes = saturate(step(0.0, sin((p.y - hz)*120 + time*2)) + step(0.12, p.y - hz));
+    col += (1 - smoothstep(0.17, 0.175, sr))*stripes*lerp(hc2, float3(1, 0.9, 0.4), saturate((p.y - hz)*4))*(1 + 0.4*q3);
+    col += hc2*0.02/(sr + 0.05);
+    // mountains that swell with the bass
+    float mh = hz + 0.05 + 0.04*sin(p.x*7 + 1) + 0.025*sin(p.x*17 + 2)*(1 + 0.5*bass_att) + 0.01*sin(p.x*41);
+    float mtn = step(p.y, mh)*step(hz, p.y);
+    col = lerp(col, float3(0.02, 0.01, 0.05) + hc*0.3*exp(-abs(p.y - mh)*80), mtn);
+    // the grid floor rushing toward you
+    if (p.y < hz) {
+        float dz = hz - p.y;
+        float z = 0.25/dz;
+        float2 g = float2(p.x*z, z + q1);
+        float2 gd = abs(frac(g) - 0.5);
+        float lw = min(0.45, 0.03 + 0.012*z);
+        float lv = smoothstep(0.5 - lw, 0.5, gd.x);
+        float lh = smoothstep(0.5 - lw, 0.5, gd.y);
+        col = float3(0.03, 0.0, 0.06) + (hc*lv + hc2*lh)*exp(-z*0.07)*(1 + q3);
+        col += hc2*0.3*exp(-dz*25);
+    }
+    ret = col + tex2D(sampler_main, uv).xyz + GetBlur1(uv)*0.5;
+""",
+)
+
+PRESETS["Claude - Nebula Flythrough"] = dict(
+    ps=3,
+    base=dict(fDecay=1.0),
+    init=BEAT_INIT + ["fly = 0;"],
+    frame=BEAT + ["hue = hue + 0.0004 + isbeat*0.01;",
+                  "fly = fly + 0.018 + 0.01*bass_att + 0.05*punch;",
+                  "q1 = fly; q2 = hue; q3 = punch; q4 = 0.25*sin(time*0.05); q5 = min(bass_att, 2);"],
+    warp_pre="""
+float h21(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233)))*43758.5453); }
+float nv(float3 p) { return tex3D(sampler_noisevol_hq, frac(p)).x; }
+float fbm(float3 p) { return nv(p)*0.6 + nv(p*2.03 + 0.31)*0.3 + nv(p*4.1 + 0.67)*0.1; }
+float3 starpos(float k) { return float3(1.6*sin(k*2.3) + 0.8*sin(k*0.7), 1.0*cos(k*1.7), k*5); }
+""",
+    warp="""
+    // volumetric nebula: march through 3D noise, emission gas plus absorbing dust,
+    // lit by stars embedded along the flight path
+    float2 p = float2((uv_orig.x - 0.5)*texsize.x/texsize.y, 0.5 - uv_orig.y);
+    float cr = cos(q4), sr = sin(q4);
+    p = float2(p.x*cr - p.y*sr, p.x*sr + p.y*cr);
+    float3 ro = float3(0.5*sin(q1*0.11), 0.35*cos(q1*0.09), q1);
+    float3 rd = normalize(float3(p, 1.1));
+    float3 col = 0;
+    float T = 1;
+    float t = 0.05 + 0.1*h21(uv_orig*texsize.xy + frac(time*7.3)*91);
+    float k0 = floor(ro.z/5) + 1;
+    for (int i = 0; i < 30; i++) {
+        float3 pos = ro + rd*t;
+        float3 q = pos*0.16;
+        float big = nv(pos*0.035 + 0.45);
+        float gas = saturate((fbm(q) - 0.9 + 0.75*smoothstep(0.3, 0.7, big))*3.5)*saturate(t*0.7);
+        gas *= gas;
+        float dust = saturate((fbm(q*1.3 + 5.3) - 0.5)*6);
+        float mixv = nv(pos*0.045 + 0.2);
+        float3 em = lerp(float3(1.0, 0.18, 0.28), float3(0.15, 0.75, 0.85), smoothstep(0.35, 0.65, mixv));
+        em = lerp(em, float3(1.0, 0.7, 0.25), smoothstep(0.6, 0.8, nv(pos*0.07 + 0.6))*0.6);
+        float hot = 0;
+        for (int s = 0; s < 3; s++) {
+            float3 d = pos - starpos(k0 + s);
+            hot += 1.2/(1 + dot(d, d)*1.5);
+        }
+        em = em*(0.55 + hot) + float3(1, 0.95, 0.9)*hot*hot*0.15;
+        float dt = 0.11 + t*0.035;
+        col += T*gas*em*dt*(1.6 + 0.4*q5);
+        T *= exp(-(gas*0.7 + dust*2.2)*dt);
+        t += dt;
+    }
+    // background stars and the embedded stars themselves
+    float2 sc = rd.xy/rd.z*90 + ro.xy*3;
+    float st = step(0.9965, h21(floor(sc)))*(0.4 + 0.6*h21(floor(sc) + 3.1));
+    col += T*st*float3(0.9, 0.95, 1);
+    for (int s = 0; s < 3; s++) {
+        float3 c = starpos(k0 + s) - ro;
+        float tc = max(dot(c, rd), 0.01);
+        float dm = length(c - rd*tc);
+        float glare = 0.0012/(dm*dm + 0.0002) + 0.006/(dm + 0.03) + 0.002*saturate(1 - abs(dm*60 - 0)*0);
+        col += float3(1.0, 0.92, 0.85)*glare*saturate(2 - tc*0.12)*(1 + 0.6*q3);
+    }
+    col = 1 - exp(-col*1.6);
+    // blend with the last frame: averages out the ray-march dither
+    ret = lerp(tex2D(sampler_main, uv_orig).xyz, col, 0.4);
+""",
+    comp="""
+    float3 c = tex2D(sampler_main, uv).xyz;
+    ret = c*1.1 + GetBlur1(uv)*0.12 + GetBlur2(uv)*0.15 + GetBlur3(uv)*0.12;
+""",
+)
+
+# ---------------------------------------------------------------- colour-cycling corona
+PRESETS["Claude - Solar Corona Prism"] = dict(
+    base=dict(zoom=1.035, fDecay=0.97),
+    init=BEAT_INIT,
+    frame=BEAT + [
+        "hue = hue + 0.003 + isbeat*0.12;",
+        "zoom = 1.03 + 0.01*(bass_att - 1);",
+        "rot = 0.006*sin(time*0.11);",
+        "q1 = hue; q2 = punch; q3 = vol;",
+    ],
+    pixel=["zoom = zoom + 0.02*sin(ang*7 + time*0.8)*rad;",
+           "rot = rot + 0.01*sin(ang*3 - time*0.5)*rad;"],
+    waves=[
+        dict(samples=512, smoothing=0.3,
+             per_frame=["t1 = 0.125;"],
+             per_point=["a2 = sample*6.2832;", "r2 = t1 + abs(value1)*0.12;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);",
+                        "r = 1; g = 1; b = 1; a = 1;"]),
+    ],
+    warp="""
+    ret = tex2D(sampler_main, uv).xyz;
+    ret = lerp(ret, GetBlur1(uv), 0.3);
+    ret = ret*0.97 - 0.003;
+""",
+    comp=f"""
+    // same flares, but the palette spins around the sun and jumps on every beat
+    float v = dot(tex2D(sampler_main, uv).xyz, {L3}) + dot(GetBlur2(uv), {L3})*0.6;
+    float2 p = (uv - 0.5)*aspect.xy;
+    float r = length(p);
+    float an = atan2(p.y, p.x);
+    float3 pal = 0.5 + 0.5*cos(6.2832*(q1 + an*0.159 + v*0.6 + float3(0, 0.33, 0.67)));
+    float3 flare = pal*saturate(v*2.5) + saturate(v*3 - 2)*float3(1, 1, 1);
+    float R = 0.12;
+    float disk = 1 - smoothstep(R - 0.004, R + 0.004, r);
+    ret = flare*(1 - disk) + disk*pal*0.03;
+    ret += (0.5 + 0.5*cos(6.2832*(q1 + 0.5 + float3(0, 0.33, 0.67))))*exp(-abs(r - R)*180)*1.3;
+""",
+)
+
+# ---------------------------------------------------------------- more iTunes-classic style
+PRESETS["Classic - Kaleido Bloom"] = dict(
+    base=dict(zoom=1.05, rot=0.03),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.0025 + isbeat*0.05;", "zoom = 1.04 + 0.03*punch;",
+                  "rot = 0.03*sin(time*0.15);", "q1 = hue; q6 = time*0.9;"],
+    waves=[
+        dict(bUseDots=1, samples=256, per_frame=["t1 = q1*6.2832;"],
+             per_point=["a2 = sample*6.2832;", "r2 = 0.08 + value1*0.1;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6.2832") + ["a = 1;"]),
+        dict(smoothing=0.7, per_frame=["t1 = q6; t2 = q1*6.2832 + 2;"],
+             per_point=["s = (sample - 0.5)*0.6; v = value1*0.1;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "sample*3") + ["a = 1;"]),
+    ],
+    warp=CLASSIC_WARP,
+    comp="""
+    // eight-way kaleidoscope
+    float2 p = (uv - 0.5)*aspect.xy;
+    float r = length(p);
+    float a = atan2(p.y, p.x) + 31.4159;
+    float seg = 0.7854;
+    a = abs(a - seg*floor(a/seg) - seg*0.5);
+    float2 k = r*float2(cos(a), sin(a))*aspect.zw + 0.5;
+    ret = tex2D(sampler_main, k).xyz + GetBlur1(k)*0.6 + GetBlur2(k)*0.5;
+    ret = 1 - exp(-ret*1.5);
+""",
+)
+
+PRESETS["Classic - Light Ribbons"] = dict(
+    base=dict(zoom=0.975, rot=0.015),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.03;", "zoom = 0.975 - 0.02*punch;",
+                  "rot = 0.015 + 0.02*(treb_att - 1);", "q1 = hue; q6 = time*0.5;"],
+    waves=[
+        dict(smoothing=0.75, per_frame=[f"t1 = q6 + {k*2.094:.3f}; t2 = q1*6.2832 + {k*2.094:.3f};"],
+             per_point=["s = (sample - 0.5)*0.85; v = value1*0.12;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "sample*2") + ["a = 1;"])
+        for k in range(3)
+    ],
+    warp=CLASSIC_WARP,
+    comp=GLOW_COMP + "    ret = 1 - exp(-ret*1.5);\n",
+)
+
+
+# ---------------------------------------------------------------- iTunes Classic tribute
+# One preset that keeps changing configuration on its own, like the old iTunes
+# visualizer: symmetry mode (q8) and waveform style (q9) each cycle on their own clock.
+_sel = lambda mode: f"t3 = equal(q9, {mode});"
+PRESETS["Classic - iTunes Classic"] = dict(
+    base=dict(zoom=1.03, rot=0.02),
+    init=BEAT_INIT + ["spin = 0;"],
+    frame=BEAT + [
+        "hue = hue + 0.0018 + isbeat*0.04;",
+        "q8 = int(time/14) % 4;",
+        "q9 = int(time/9) % 3;",
+        "zoom = 1.025 + 0.03*punch + 0.01*(bass_att - 1);",
+        "rot = 0.018*sign(sin(time*0.11 + 0.5)) + 0.01*(treb_att - 1);",
+        "spin = spin + 0.012 + 0.03*punch;",
+        "q1 = hue; q2 = punch; q6 = spin;",
+    ],
+    waves=[
+        # spiky ring
+        dict(samples=512, smoothing=0.5, per_frame=["t1 = q1*6.2832; t2 = 0.1 + 0.03*q2;", _sel(0)],
+             per_point=["a2 = sample*6.2832 + q6;", "r2 = t2 + value1*0.12;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6.2832") + ["a = t3;"]),
+        # twin propellers
+        dict(smoothing=0.7, per_frame=["t1 = q6; t2 = q1*6.2832;", _sel(1)],
+             per_point=["s = (sample - 0.5)*0.8; v = value1*0.12;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "0") + ["a = t3;"]),
+        dict(smoothing=0.7, per_frame=["t1 = q6 + 1.5708; t2 = q1*6.2832 + 3.14;", _sel(1)],
+             per_point=["s = (sample - 0.5)*0.8; v = value2*0.12;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "0") + ["a = t3;"]),
+        # scope line with dots
+        dict(bUseDots=1, samples=256, smoothing=0.6, per_frame=["t1 = q1*6.2832 + 1;", _sel(2)],
+             per_point=["x = 0.15 + sample*0.7;", "y = 0.5 + value1*0.25;"]
+                       + rainbow("t1", "sample*3") + ["a = t3;"]),
+    ],
+    shapes=[
+        # sparks thrown outward from the centre
+        dict(sides=12, num_inst=10, rad=0.008, a=1, a2=0,
+             per_frame=["k = frac(time*0.35 + instance*0.1);",
+                        "an = instance*2.39996 + q6*0.5;",
+                        "x = 0.5 + k*0.45*cos(an)*0.6; y = 0.5 + k*0.45*sin(an);",
+                        "rad = 0.004 + 0.012*k + 0.01*q2;",
+                        "r = 0.5 + 0.5*sin(q1*6.28 + instance); g = 0.5 + 0.5*sin(q1*6.28 + instance + 2.094); b = 0.5 + 0.5*sin(q1*6.28 + instance + 4.189);",
+                        "r2 = r; g2 = g; b2 = b; a = 1 - k;"]),
+    ],
+    warp=CLASSIC_WARP,
+    comp="""
+    // symmetry mode cycles: 0 four-way, 1 left-right, 2 none, 3 eight-way kaleidoscope
+    float2 k = uv;
+    if (q8 < 0.5) k = abs(uv - 0.5) + 0.5;
+    else if (q8 < 1.5) k = float2(abs(uv.x - 0.5) + 0.5, uv.y);
+    else if (q8 > 2.5) {
+        float2 p = (uv - 0.5)*aspect.xy;
+        float r = length(p);
+        float a = atan2(p.y, p.x) + 31.4159;
+        float seg = 0.7854;
+        a = abs(a - seg*floor(a/seg) - seg*0.5);
+        k = r*float2(cos(a), sin(a))*aspect.zw + 0.5;
+    }
+    ret = tex2D(sampler_main, k).xyz + GetBlur1(k)*0.5 + GetBlur2(k)*0.45;
+    ret = 1 - exp(-ret*1.5);
+""",
+)
+
+
+# ---------------------------------------------------------------- layered / parallax
+PRESETS["Claude - Parallax Skyline"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["travel = 0;"],
+    frame=BEAT + ["travel = travel + 0.0015 + 0.002*bass_att + 0.006*punch;",
+                  "q1 = travel; q2 = punch; q3 = min(bass_att, 2);"],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=HASH,
+    comp="""
+    // six rows of buildings, far to near; each nearer row scrolls faster and sits lower
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float3 col = lerp(float3(0.75, 0.32, 0.30), float3(0.04, 0.02, 0.10), saturate(p.y*1.6 + 0.45));
+    float2 mp = p - float2(0.38, 0.27);
+    col += float3(1, 0.95, 0.85)*(1 - smoothstep(0.055, 0.06, length(mp))) + float3(0.6, 0.4, 0.5)*0.01/(length(mp) + 0.02);
+    col += step(0.997, hash(floor(p*350)))*saturate(p.y*3)*0.7;
+    float3 haze = float3(0.45, 0.22, 0.32);
+    for (int i = 0; i < 6; i++) {
+        float fi = i;
+        float near = fi/5;
+        col = lerp(col, haze, 0.18);                          // atmosphere between rows
+        float x = p.x*(1 + fi*0.12) + q1*(0.3 + fi*0.5) + fi*13.7;
+        float w = 0.06 + 0.025*fi;
+        float id = floor(x/w);
+        float hs = hash(float2(id, fi));
+        float top = 0.08 - fi*0.07 + 0.22*hs*hs*(1 - near*0.3);
+        float inside = step(p.y, top);
+        float3 lc = lerp(float3(0.22, 0.12, 0.26), float3(0.015, 0.01, 0.03), near);
+        float bx = frac(x/w);
+        float2 g = float2(bx*(5 + fi), (top - p.y)*(70 - fi*6));
+        float win = step(0.15, bx)*step(bx, 0.85)*step(0.35, frac(g.x))*step(0.4, frac(g.y))*step(1, g.y);
+        float on = step(0.55, hash(floor(g) + id*7.1 + fi));
+        float3 wc = lerp(float3(1.0, 0.75, 0.4), float3(0.4, 0.9, 1.0), step(0.75, hash(floor(g) + id)));
+        float pulse = 0.6 + 0.4*q3*step(0.85, hash(floor(g) + id*3.3 + floor(time*2)));
+        float3 layer = lc + win*on*wc*pulse*(0.25 + 0.75*near);
+        float beacon = step(0.7, hs)*(1 - smoothstep(0.004, 0.008, length(float2((bx - 0.5)*w, p.y - top - 0.006))))*step(0.5, frac(time*0.7 + hs*5));
+        col = lerp(col, layer, inside) + beacon*float3(1, 0.15, 0.1)*2;
+    }
+    ret = col;
+""",
+)
+
+PRESETS["Claude - Layered Ridges"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["travel = 0;"],
+    frame=BEAT + ["travel = travel + 0.001 + 0.0015*bass_att;",
+                  "q1 = travel; q2 = time*0.01; q3 = min(bass_att, 2);"],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=HASH,
+    comp="""
+    // misty ridges at seven depths; the sky drifts through sunset, dusk and night colours
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float3 top = 0.5 + 0.5*cos(6.2832*(q2 + float3(0.55, 0.62, 0.72)));
+    float3 low = 0.5 + 0.5*cos(6.2832*(q2 + float3(0.0, 0.12, 0.25)));
+    float3 col = lerp(low, top*0.35, saturate(p.y*1.8 + 0.4));
+    float2 sp = p - float2(-0.2, 0.05);
+    col += low*(1 - smoothstep(0.08, 0.085, length(sp)))*1.2 + low*0.02/(length(sp) + 0.03)*(0.6 + 0.3*q3);
+    col += step(0.998, hash(floor(p*300)))*saturate(p.y*4)*0.6;
+    for (int i = 0; i < 7; i++) {
+        float fi = i;
+        float near = fi/6;
+        float x = p.x + q1*(0.2 + fi*0.6) + fi*7.3;
+        float ridge = 0.12 - fi*0.07
+            + (0.06 + 0.02*fi)*sin(x*(3 + fi*0.7) + fi)
+            + 0.03*sin(x*(9 + fi*2) + fi*2.1)
+            + 0.012*sin(x*(23 + fi*3))*(1 + 0.3*q3*near);
+        float inside = step(p.y, ridge);
+        float3 lc = lerp(lerp(low, top, 0.5)*0.7, float3(0.01, 0.01, 0.02), pow(near, 0.7));
+        float3 mist = lerp(low, float3(1, 1, 1), 0.3)*0.5;
+        col = lerp(col, mist, 0.25*exp(-abs(p.y - ridge)*12)*(1 - near));   // mist pooled above each ridge
+        col = lerp(col, lc, inside);
+    }
+    ret = col;
+""",
+)
+
+PRESETS["Claude - Glass Layers"] = dict(
+    ps=3,
+    base=dict(zoom=1.01, fDecay=0.97),
+    init=BEAT_INIT,
+    frame=BEAT + ["hue = hue + 0.002 + isbeat*0.05;", "rot = 0.006*sin(time*0.2);",
+                  "q1 = hue; q2 = punch; q6 = time*0.15;"],
+    waves=[
+        dict(samples=512, smoothing=0.5, per_frame=["t1 = q1*6.2832;"],
+             per_point=["a2 = sample*6.2832;", "r2 = 0.12 + value1*0.12;",
+                        "x = 0.5 + r2*cos(a2)*0.6;", "y = 0.5 + r2*sin(a2);"]
+                       + rainbow("t1", "sample*6.2832") + ["a = 1;"]),
+        dict(smoothing=0.6, per_frame=["t1 = q6*3; t2 = q1*6.2832 + 2;"],
+             per_point=["s = (sample - 0.5)*0.9; v = value2*0.1;",
+                        "x = 0.5 + (s*cos(t1) - v*sin(t1))*0.6;",
+                        "y = 0.5 + s*sin(t1) + v*cos(t1);"] + rainbow("t2", "0") + ["a = 1;"]),
+    ],
+    warp="""
+    ret = lerp(tex2D(sampler_main, uv).xyz, GetBlur1(uv), 0.2)*0.97 - 0.003;
+""",
+    comp=f"""
+    // the same image stacked as six tinted glass sheets at different depths and spins
+    float2 p = (uv - 0.5)*aspect.xy;
+    float3 col = float3(0.01, 0.01, 0.02);
+    for (int i = 5; i >= 0; i--) {{
+        float fi = i;
+        float sc = 1 + fi*0.45 + 0.1*sin(time*0.3 + fi);
+        float an = q6*(fi + 1)*((i % 2 == 0) ? 1 : -1)*0.5;
+        float2 q = float2(p.x*cos(an) - p.y*sin(an), p.x*sin(an) + p.y*cos(an))*sc;
+        float2 k = q*aspect.zw + 0.5;
+        float3 layer = tex2D(sampler_main, k).xyz + GetBlur1(k)*0.6;
+        float3 tint = 0.6 + 0.4*cos(6.2832*(q1 + fi*0.13 + float3(0, 0.33, 0.67)));
+        float alpha = saturate(dot(layer, {L3})*2.5)*(0.85 - fi*0.1);
+        col = lerp(col*0.92, layer*tint*(1.1 - fi*0.12), alpha);
+    }}
+    ret = 1 - exp(-col*1.6);
+""",
+)
+
+
+# ---------------------------------------------------------------- space
+SPACE_PRE = HASH + """
+float hash3(float3 p) { return hash(float2(dot(p, float3(1, 57, 113)), dot(p, float3(7, 13, 151)))); }
+float sph(float3 ro, float3 rd, float3 c, float r)
+{
+    float3 oc = ro - c;
+    float b = dot(oc, rd);
+    float h = b*b - dot(oc, oc) + r*r;
+    if (h < 0) return -1;
+    return -b - sqrt(h);
+}
+float h33(float3 p)
+{
+    p = frac(p*0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y)*p.z);
+}
+float3 stars(float3 rd)
+{
+    // two layers of stars (fine + sparse bright), a dusty galactic band from 3D noise
+    float3 col = 0;
+    for (int l = 0; l < 2; l++) {
+        float sc = l == 0 ? 420 : 160;
+        float3 g = rd*sc;
+        float3 cell = floor(g);
+        float hh = h33(cell + l*17);
+        float3 j = float3(h33(cell + 3.1), h33(cell + 5.7), h33(cell + 9.3))*0.6 + 0.2;
+        float d = length(frac(g) - j);
+        float on = step(l == 0 ? 0.985 : 0.993, hh);
+        float br = on*(0.3 + 0.7*h33(cell + 1.7))*saturate(1 - d*(l == 0 ? 2.2 : 1.6));
+        float3 tint = lerp(float3(1.0, 0.8, 0.6), float3(0.7, 0.8, 1.0), h33(cell + 2.9));
+        col += tint*br*(l == 0 ? 1.2 : 2.5);
+    }
+    float bandd = abs(dot(rd, normalize(float3(0.25, 1, 0.1))));
+    float band = exp(-bandd*bandd*14);
+    float n = tex3D(sampler_noisevol_hq, frac(rd*0.45 + 0.1)).x*0.7 + tex3D(sampler_noisevol_hq, frac(rd*1.1 + 0.4)).x*0.3;
+    col += band*(float3(0.05, 0.04, 0.07)*(0.4 + n) + float3(0.06, 0.045, 0.03)*smoothstep(0.55, 0.8, n));
+    col *= 1 - band*smoothstep(0.55, 0.7, tex3D(sampler_noisevol_hq, frac(rd*0.8 + 0.7)).x)*0.7;
+    return col;
+}"""
+
+SPACE_CAM = """
+    float3 ro = float3(q1, q2, q3);
+    float3 fw = normalize(float3(q4, q5, q6));
+    float3 rt = normalize(cross(float3(0, 1, 0), fw));
+    float3 up = cross(fw, rt);
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float3 rd = normalize(fw*1.2 + rt*p.x + up*p.y);
+"""
+
+PRESETS["Claude - Solar System Flythrough"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["tour = 0.3; sim = 0;"],
+    frame=BEAT + [
+        # a tour: hold near planet k, then arc over to planet k+1 (1..7, then repeat)
+        "sim = sim + 0.002 + 0.002*bass_att; q7 = sim;",
+        "tour = tour + 0.0009 + 0.0004*bass_att + 0.002*punch;",
+        "kk = floor(tour); f = tour - kk; k1 = kk - 7*floor(kk/7) + 1; k2 = k1 + 1 - 7*above(k1, 6.5);",
+        "s = max(0, (f - 0.72)/0.28); s = s*s*(3 - 2*s);",
+        "a1 = 2.2*pow(1.5, k1); an1 = sim*6/pow(a1, 1.5) + k1*2.4; p1x = a1*cos(an1); p1z = a1*sin(an1);",
+        "a2 = 2.2*pow(1.5, k2); an2 = sim*6/pow(a2, 1.5) + k2*2.4; p2x = a2*cos(an2); p2z = a2*sin(an2);",
+        "r1 = if(below(k1, 4.5), 0.12 + 0.05*k1, if(below(k1, 6.5), 0.95 - 0.2*(k1 - 5), 0.45));",
+        "r2 = if(below(k2, 4.5), 0.12 + 0.05*k2, if(below(k2, 6.5), 0.95 - 0.2*(k2 - 5), 0.45));",
+        "d1 = 5*r1 + 0.6; d2 = 5*r2 + 0.6;",
+        "ph1 = an1 + 0.45 + 0.5*f; ph2 = an2 + 0.45;",
+        "c1x = p1x + d1*cos(ph1); c1y = d1*0.3 + 0.2*sin(f*6); c1z = p1z + d1*sin(ph1);",
+        "c2x = p2x + d2*cos(ph2); c2y = d2*0.3; c2z = p2z + d2*sin(ph2);",
+        "camx = c1x + (c2x - c1x)*s; camy = c1y + (c2y - c1y)*s + 3*sin(s*3.14159); camz = c1z + (c2z - c1z)*s;",
+        "lk = max(0, min(1, (f - 0.62)/0.3)); lk = lk*lk*(3 - 2*lk);",
+        "tx = (p1x + (p2x - p1x)*lk)*0.9; tz = (p1z + (p2z - p1z)*lk)*0.9;",
+        "q1 = camx; q2 = camy; q3 = camz; q4 = tx - camx; q5 = -camy*0.85; q6 = tz - camz;",
+        "q8 = punch; q9 = min(bass_att, 2);",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=SPACE_PRE + """
+float orbitA(float fi) { return 2.2*pow(1.5, fi); }
+float3 planetPos(float fi) { float a = orbitA(fi); float an = q7*6/pow(a, 1.5) + fi*2.4; return float3(a*cos(an), 0, a*sin(an)); }
+float planetR(float fi) { return (fi < 4.5) ? 0.12 + 0.05*fi : ((fi < 6.5) ? 0.95 - 0.2*(fi - 5) : 0.45); }
+float3 moonPos(float fi, float m)
+{
+    float R = planetR(fi);
+    float rm = R*(2.3 + 1.5*m);
+    float an = q7*(3.0 - m)*(1.6 - 0.1*fi) + fi*1.7 + m*2.9;
+    return planetPos(fi) + float3(rm*cos(an), rm*0.15*sin(an + m), rm*sin(an));
+}""",
+    comp=SPACE_CAM + """
+    // nearest body: 0 = sun, 1..7 = planets
+    float tmin = 100000;
+    float hit = -1;
+    float3 hc = 0;
+    float t = sph(ro, rd, float3(0, 0, 0), 1.0);
+    if (t > 0) { tmin = t; hit = 0; }
+    for (int i = 1; i < 8; i++) {
+        float fi = i;
+        float3 c = planetPos(fi);
+        t = sph(ro, rd, c, planetR(fi));
+        if (t > 0 && t < tmin) { tmin = t; hit = fi; hc = c; }
+        // moons: one for the inner planets, two for the outer ones
+        for (int m = 0; m < 2; m++) {
+            float fm = m;
+            if (fi < 2.5 && m > 0) continue;
+            float3 mc = moonPos(fi, fm);
+            float mr = planetR(fi)*(fi > 4.5 ? 0.12 : 0.25);
+            t = sph(ro, rd, mc, mr);
+            if (t > 0 && t < tmin) { tmin = t; hit = 10 + fi; hc = mc; }
+        }
+    }
+    float3 col = stars(rd);
+    // ecliptic plane: faint orbit lines and the rings of planet 5
+    float tp = -ro.y/rd.y;
+    if (tp > 0 && tp < tmin) {
+        float3 pp = ro + rd*tp;
+        float rho = length(pp.xz);
+        for (int j = 1; j < 8; j++) {
+            col += float3(0.2, 0.35, 0.6)*0.35*exp(-abs(rho - orbitA(j))/(0.003*tp + 0.01))*exp(-tp*0.03);
+        }
+        float3 c5 = planetPos(5);
+        float rr = length(pp - c5)/planetR(5);
+        float ring = step(1.4, rr)*step(rr, 2.4)*(0.5 + 0.5*sin(rr*40));
+        float lit = saturate(dot(normalize(-pp), normalize(c5 - pp)) + 0.6);
+        col = lerp(col, float3(0.85, 0.75, 0.55)*lit, ring*0.75);
+    }
+    if (hit >= 0) {
+        float3 hp = ro + rd*tmin;
+        if (hit < 0.5) {
+            float3 n = normalize(hp);
+            float g = tex2D(sampler_noise_hq, n.xz*2 + time*0.01).x;
+            col = float3(1.0, 0.7, 0.3)*(1.5 + g + 0.5*q9);
+        } else if (hit > 9.5) {
+            // moon: grey, cratered
+            float3 n = normalize(hp - hc);
+            float3 L = normalize(-hp);
+            float cr = tex3D(sampler_noisevol_hq, frac(n*0.7 + hit*0.13)).x*0.6 + tex3D(sampler_noisevol_hq, frac(n*2.1 + hit*0.3)).x*0.4;
+            col = float3(0.62, 0.6, 0.57)*(0.55 + 0.7*cr)*(0.02 + saturate(dot(n, L)));
+        } else {
+            float3 n = normalize(hp - hc);
+            float3 L = normalize(-hp);
+            float dif = saturate(dot(n, L));
+            float lon = atan2(n.z, n.x) + q7*0.3;
+            float2 tc = float2(lon/6.2832*4, n.y*1.5) + hit*0.37;
+            float3 nr = float3(n.x*cos(q7*0.3) - n.z*sin(q7*0.3), n.y, n.x*sin(q7*0.3) + n.z*cos(q7*0.3));
+            float nzv = tex3D(sampler_noisevol_hq, frac(nr*0.35 + hit*0.37)).x*0.65 + tex3D(sampler_noisevol_hq, frac(nr*0.9 + hit*0.21)).x*0.35;
+            float3 base = 0.5 + 0.45*cos(6.2832*(hit*0.17 + float3(0.0, 0.15, 0.3) + nzv*0.3));
+            float giant = step(4.5, hit)*step(hit, 6.5);
+            float bands = 0.5 + 0.5*sin(n.y*(9 + hit*2) + nzv*5);
+            base = lerp(base, base*(0.6 + 0.6*bands), giant);
+            if (abs(hit - 3) < 0.1) {
+                base = lerp(float3(0.04, 0.12, 0.4), float3(0.2, 0.4, 0.12), step(0.52, nzv));
+                base = lerp(base, float3(1, 1, 1), smoothstep(0.55, 0.75, tex3D(sampler_noisevol_hq, frac(nr*0.6 + 0.5 + time*0.002)).x));
+            }
+            col = base*(0.03 + dif) + pow(1 - saturate(dot(n, -rd)), 3)*float3(0.3, 0.5, 1)*0.7*dif;
+        }
+    }
+    // sun glow and corona, dimmed when a planet is in front of the sun
+    float tb = max(-dot(ro, rd), 0);
+    float3 cp = ro + rd*tb;
+    float dmin = length(cp);
+    float occl = (hit > 0.5 && tmin < tb) ? 0.08 : 1;
+    float spikes = 0.7 + 0.3*tex2D(sampler_noise_hq, float2(atan2(dot(cp, up), dot(cp, rt))/6.2832*8, time*0.05)).x;
+    col += float3(1.0, 0.6, 0.25)*0.25/(dmin*dmin + 0.02)*spikes*(0.7 + 0.4*q9 + 0.6*q8)*occl;
+    ret = 1 - exp(-col*1.3);
+""",
+)
+
+PRESETS["Claude - Orbital Flythrough"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["th = 0; sim = 0;"],
+    frame=BEAT + [
+        # camera swings around the outside of the ring, sometimes diving in close
+        "th = th + 0.0009 + 0.0015*bass_att + 0.004*punch;",
+        "dive = pow(0.5 + 0.5*sin(th*0.9 - 1), 3);",
+        "rc = 34 - 13*dive + 4*sin(th*0.5);",
+        "camx = rc*cos(th); camz = rc*sin(th); camy = 9 + 5*sin(th*0.37) - 7*dive;",
+        "q1 = camx; q2 = camy; q3 = camz;",
+        # look between the star and a point on the ring ahead of us
+        "la = th + 0.7 + 0.25*sin(th*0.3);",
+        "tx = 20*cos(la)*(0.45 + 0.4*dive); tz = 20*sin(la)*(0.45 + 0.4*dive); ty = -1*dive;",
+        "q4 = tx - camx; q5 = ty - camy; q6 = tz - camz;",
+        "gth = th + 0.22; grc = rc - 7;",
+        "q10 = grc*cos(gth); q11 = camy - 3 + 0.3*sin(time*0.2); q12 = grc*sin(gth);",
+        "q13 = -sin(gth); q14 = 0; q15 = cos(gth);",
+        "sim = sim + 0.003 + 0.003*bass_att; q7 = sim;",
+        "q16 = time*0.05; q8 = punch; q9 = min(bass_att, 2);",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=SPACE_PRE + """
+float ell(float3 ro, float3 rd, float3 c, float3 f, float3 s, float3 u, float3 erad)
+{
+    float3 o = ro - c;
+    float3 oo = float3(dot(o, f), dot(o, s), dot(o, u))/erad;
+    float3 dd = float3(dot(rd, f), dot(rd, s), dot(rd, u))/erad;
+    float a = dot(dd, dd);
+    float b = dot(oo, dd);
+    float h = b*b - a*(dot(oo, oo) - 1);
+    if (h < 0) return -1;
+    return (-b - sqrt(h))/a;
+}
+float glow(float3 ro, float3 rd, float3 pt, float k)
+{
+    float3 v = pt - ro;
+    float along = dot(v, rd);
+    float d = length(v - rd*max(along, 0));
+    return step(0, along)*k/(d*d + k*0.05);
+}
+float3 shipPos(float fi) { float R = 9 + 2.5*fi; float an = q7*(1.2 + 0.2*fi) + fi*1.256; return float3(R*cos(an), 1.5*sin(fi*2 + q7*0.3), R*sin(an)); }
+float3 shipDir(float fi) { float an = q7*(1.2 + 0.2*fi) + fi*1.256; return float3(-sin(an), 0, cos(an)); }""",
+    comp=SPACE_CAM + """
+    float tmin = 100000;
+    float kind = 0;          // 0 sky, 1 star, 2 gas giant, 3 ring, 4 GSV, 5 small ship
+    float3 sc = 0, sf = float3(1, 0, 0), srad = 1;
+    // the star
+    float t = sph(ro, rd, float3(0, 0, 0), 1.5);
+    if (t > 0) { tmin = t; kind = 1; }
+    // gas giant outside the ring
+    float3 gc = float3(-60, 14, -45);
+    t = sph(ro, rd, gc, 13);
+    if (t > 0 && t < tmin) { tmin = t; kind = 2; }
+    // the Orbital: a ring of radius 20, 2.6 wide
+    float Ro = 20, W = 2.2;
+    float a = dot(rd.xz, rd.xz), b = dot(ro.xz, rd.xz), c0 = dot(ro.xz, ro.xz) - Ro*Ro;
+    float h = b*b - a*c0;
+    if (h > 0) {
+        float sq = sqrt(h);
+        float t1 = (-b - sq)/a, t2 = (-b + sq)/a;
+        float tr = -1;
+        if (t1 > 0 && abs(ro.y + rd.y*t1) < W) tr = t1;
+        else if (t2 > 0 && abs(ro.y + rd.y*t2) < W) tr = t2;
+        if (tr > 0 && tr < tmin) { tmin = tr; kind = 3; }
+    }
+    // the big escort ship (GSV) flying alongside
+    float3 gf = normalize(float3(q13, q14, q15));
+    float3 gs = normalize(cross(float3(0, 1, 0), gf));
+    float3 gu = cross(gf, gs);
+    float3 gp = float3(q10, q11, q12);
+    t = ell(ro, rd, gp, gf, gs, gu, float3(3.0, 0.3, 0.22));
+    if (t > 0 && t < tmin) { tmin = t; kind = 4; sc = gp; sf = gf; srad = float3(3.0, 0.3, 0.22); }
+    // small craft overtaking
+    for (int i = 0; i < 5; i++) {
+        float fi = i;
+        float3 c = shipPos(fi);
+        float3 f = shipDir(fi);
+        float3 s = normalize(cross(float3(0, 1, 0), f));
+        t = ell(ro, rd, c, f, s, cross(f, s), float3(0.45, 0.07, 0.05));
+        if (t > 0 && t < tmin) { tmin = t; kind = 5; sc = c; sf = f; srad = float3(0.45, 0.07, 0.05); }
+    }
+
+    float3 col = stars(rd);
+    float3 hp = ro + rd*tmin;
+    float3 L = normalize(-hp);
+    if (kind == 1) {
+        col = float3(1.0, 0.85, 0.6)*(2 + tex2D(sampler_noise_hq, normalize(hp).xz*2 + time*0.01).x);
+    } else if (kind == 2) {
+        float3 n = normalize(hp - gc);
+        float bands = 0.5 + 0.5*sin(n.y*14 + tex3D(sampler_noisevol_hq, frac(n*float3(0.3, 1.2, 0.3) + 0.2)).x*3.5);
+        col = lerp(float3(0.55, 0.35, 0.25), float3(0.9, 0.8, 0.65), bands)*(0.02 + saturate(dot(n, L)));
+    } else if (kind == 3) {
+        float rang = atan2(hp.z, hp.x);
+        float3 radial = normalize(float3(hp.x, 0, hp.z));
+        float e = abs(hp.y)/W;
+        float2 tc = float2((rang - q7*0.05)/6.2832*10, hp.y/W*0.25 + 0.5);
+        if (dot(rd, radial) > 0) {
+            // inner, habitable face
+            float n1 = tex2D(sampler_noise_hq, tc*0.35).x*0.65 + tex2D(sampler_noise_hq, tc*1.1).x*0.35;
+            float land = smoothstep(0.5, 0.56, n1);
+            float3 ground = lerp(float3(0.03, 0.1, 0.32), lerp(float3(0.18, 0.36, 0.1), float3(0.45, 0.38, 0.25), smoothstep(0.6, 0.7, n1)), land);
+            float clouds = smoothstep(0.55, 0.8, tex2D(sampler_noise_hq, tc*0.5 + float2(time*0.004, 0.3)).x*0.7 + tex2D(sampler_noise_hq, tc*1.4).x*0.3);
+            float day = smoothstep(-0.75, -0.35, cos(rang - q16));
+            col = lerp(ground, float3(1, 1, 1), clouds*0.8)*(0.04 + 1.1*day);
+            col += float3(1.0, 0.75, 0.4)*step(0.95, hash(floor(tc*60)))*land*(1 - day)*(1 - clouds)*1.5;
+            col = lerp(col, float3(0.45, 0.65, 1.0)*0.35, (1 - exp(-tmin*0.012))*day);
+        } else {
+            // outer hull: dark panels with blinking lights
+            float2 g = frac(tc*float2(8, 4));
+            col = float3(0.05, 0.05, 0.06)*(0.6 + 0.4*step(0.08, g.x)*step(0.08, g.y));
+            col += float3(1, 0.3, 0.2)*step(0.995, hash(floor(tc*60)))*step(0.7, frac(time*0.7 + hash(floor(tc*60))))*0.6;
+        }
+        col = lerp(col, float3(0.5, 0.6, 0.7)*(0.2 + 0.8*saturate(dot(-radial, L))), smoothstep(0.92, 0.96, e));
+        col += float3(0.3, 0.6, 1.0)*exp(-abs(e - 0.96)*120)*0.8;
+    } else if (kind >= 4) {
+        float3 s = normalize(cross(float3(0, 1, 0), sf));
+        float3 u = cross(sf, s);
+        float3 o = hp - sc;
+        float3 l = float3(dot(o, sf), dot(o, s), dot(o, u))/srad;
+        float3 n = normalize(sf*l.x/srad.x + s*l.y/srad.y + u*l.z/srad.z);
+        float dif = saturate(dot(n, L));
+        float spec = pow(saturate(dot(rd - 2*dot(rd, n)*n, L)), 30);
+        col = float3(0.55, 0.57, 0.62)*(0.05 + dif) + spec*0.8;
+        float win = step(0.75, frac(l.x*(kind == 4 ? 60 : 12)))*step(abs(l.z), 0.5)*step(0.4, hash(floor(float2(l.x*(kind == 4 ? 60 : 12), l.y*6))));
+        col += float3(1.0, 0.85, 0.6)*win*(kind == 4 ? 0.9 : 0.5);
+    }
+    // engine glow and short trails (drawn over everything behind them)
+    for (int k = 0; k < 5; k++) {
+        float fk = k;
+        float3 c = shipPos(fk);
+        float3 f = shipDir(fk);
+        for (int j = 0; j < 4; j++) {
+            float3 pt = c - f*(0.47 + j*0.35);
+            if (dot(pt - ro, rd) < tmin + 0.5) col += float3(0.4, 0.7, 1.0)*glow(ro, rd, pt, 0.0004*(1 - j*0.22))*(1 + q8);
+        }
+    }
+    for (int j = 0; j < 3; j++) {
+        float3 pt = gp - gf*(3.05 + j*0.6) + gu*0.05*(j - 1);
+        col += float3(0.5, 0.8, 1.0)*glow(ro, rd, pt, 0.002*(1 - j*0.25))*(1 + 0.5*q9);
+    }
+    // starlight bloom
+    float tb = max(-dot(ro, rd), 0);
+    float dmin = length(ro + rd*tb);
+    col += float3(1.0, 0.75, 0.45)*0.3/(dmin*dmin + 0.05)*((kind > 1 && tmin < tb) ? 0.1 : 1)*(0.8 + 0.3*q9);
+    ret = 1 - exp(-col*1.3);
+""",
+)
+
+
+# ---------------------------------------------------------------- driving (pseudo-3D road)
+# Each screen row below the horizon is a distance z = camH/(horizon - y); the road's
+# centreline at S+z is shifted by the curve relative to the camera's heading at S.
+# Walls/rails are found by solving for the distance where the ray reaches their lateral
+# offset; cars and lamps are sprites placed at their world distance.
+ROAD_COMMON = """
+float wallZ(float target, float side, float px, float S, float sl, float yaw, float lane0)
+{
+    float zw = 50;
+    for (int k = 0; k < 4; k++) {
+        float relw = roadX(S + zw) - roadX(S) - zw*sl + zw*yaw;
+        zw = (side*target - lane0 + relw)/px;
+    }
+    return zw;
+}
+float3 lightDot(float2 p, float2 lp, float r) { return r*r/(dot(p - lp, p - lp) + r*r); }"""
+
+PRESETS["Claude - Tokyo Expressway"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["S = 0; cur = 1; lanepos = -5.25;"],
+    frame=BEAT + [
+        "S = S + 0.9 + 0.6*bass_att + 2*punch;",
+        # which of our three lanes have a car within -8..40 m (same positions as the shader's traffic)
+        "free0 = 1; free1 = 1; free2 = 1;",
+    ] + ['zc = (0*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free0 = free0*(1 - above(zc, -8)*below(zc, 40));', 'zc = (1*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free1 = free1*(1 - above(zc, -8)*below(zc, 40));', 'zc = (2*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free2 = free2*(1 - above(zc, -8)*below(zc, 40));', 'zc = (3*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free0 = free0*(1 - above(zc, -8)*below(zc, 40));', 'zc = (4*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free1 = free1*(1 - above(zc, -8)*below(zc, 40));', 'zc = (5*61.3 + 25*time - S)/360; zc = (zc - floor(zc))*360 - 30; free2 = free2*(1 - above(zc, -8)*below(zc, 40));'] + [
+        "freecur = if(equal(cur, 0), free0, if(equal(cur, 1), free1, free2));",
+        "want = if(freecur, if(isbeat*below(rand(100), 30), cur + if(below(rand(100), 50), -1, 1), cur), cur + if(equal(cur, 0), 1, if(equal(cur, 2), -1, if(below(rand(100), 50), -1, 1))));",
+        "want = min(max(want, 0), 2);",
+        "freewant = if(equal(want, 0), free0, if(equal(want, 1), free1, free2));",
+        "want = if(freewant + equal(cur, 1)*0, want, if(equal(cur, 1), 2 - want, cur));",
+        "freewant = if(equal(want, 0), free0, if(equal(want, 1), free1, free2));",
+        "cur = if(freewant, want, cur);",
+        "tgt = -1.75 - 3.5*cur;",
+        "lanepos = lanepos + (tgt - lanepos)*0.06;",
+        "cv = -6*0.000169*sin(S*0.013) - 3*0.000961*sin(S*0.031 + 1);",
+        "q1 = S; q2 = lanepos; q3 = 0.02*sin(time*0.11); q4 = cv*40 + (tgt - lanepos)*0.03; q8 = punch;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=HASH + """
+float roadX(float s) { return 6*sin(s*0.013) + 3*sin(s*0.031 + 1); }
+float roadDX(float s) { return 0.078*cos(s*0.013) + 0.093*cos(s*0.031 + 1); }
+float roadY(float s) { return 7*sin(s*0.009) + 3.5*sin(s*0.021 + 2); }
+float roadDY(float s) { return 0.063*cos(s*0.009) + 0.0735*cos(s*0.021 + 2); }
+float pool(float s) { float d = abs(frac(s/30 + 0.5) - 0.5)*30; return exp(-d*d/60); }
+float yrel(float z, float S, float sly) { return roadY(S + z) - roadY(S) - z*sly; }
+float rayH(float z, float py, float S, float sly) { return 1.3 + py*z - yrel(z, S, sly); }""" + ROAD_COMMON,
+    comp="""
+    // night drive on an elevated Tokyo-style expressway over hills; traffic keeps left
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float roll = q4;
+    p = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+    float S = q1, lane0 = q2, yaw = q3;
+    float camH = 1.3, hy = 0.04, py = p.y - hy;
+    float sl = roadDX(S), sly = roadDY(S);
+    float head = atan(sl) + yaw;
+    float3 haze = float3(0.22, 0.09, 0.2);
+    float3 col = lerp(haze, float3(0.02, 0.02, 0.07), saturate(py*2.5));
+    // distant skyline in three rows, with neon signs
+    for (int i = 2; i >= 0; i--) {
+        float fi = i;
+        float x = p.x + head*(1.2 - fi*0.3) + fi*7.7;
+        float w = 0.035 + 0.015*(2 - fi);
+        float id = floor(x/w);
+        float hs = hash(float2(id, fi));
+        float top = hy + 0.03 + (0.32 - fi*0.08)*hs*hs;
+        float bx = frac(x/w);
+        float2 g = float2(bx*6, (top - p.y)*90);
+        float win = step(0.3, frac(g.x))*step(0.4, frac(g.y))*step(0.5, hash(floor(g) + id*3.1 + fi));
+        float3 bc = float3(0.03, 0.025, 0.05)*(1 + fi*0.5) + win*lerp(float3(1, 0.8, 0.5), float3(0.6, 0.9, 1), step(0.7, hash(floor(g) + id)))*0.6;
+        float neon = step(0.7, hs)*step(abs(bx - 0.5), 0.3)*step(abs(p.y - (top - 0.03)), 0.012);
+        bc = lerp(bc, (0.5 + 0.5*cos(6.2832*(hs*5 + float3(0, 0.33, 0.67))))*1.5, neon);
+        col = lerp(col, bc, step(p.y, top));
+        col = lerp(col, haze, 0.15);
+    }
+    // march along the ray to find where it meets the (hilly) road surface
+    float zg = 100000;
+    float z = 0.5;
+    for (int m = 0; m < 56; m++) {
+        float zn = z*1.09 + 0.3;
+        if (rayH(zn, py, S, sly) < 0) {
+            float lo = z, hi = zn;
+            for (int j = 0; j < 5; j++) { float zm = 0.5*(lo + hi); if (rayH(zm, py, S, sly) < 0) hi = zm; else lo = zm; }
+            zg = hi;
+            break;
+        }
+        z = zn;
+        if (z > 600) break;
+    }
+    float zref = min(zg, 60);
+    float wxr = p.x*zref - (roadX(S + zref) - roadX(S) - zref*sl + zref*yaw) + lane0;
+    float side = (wxr > 0) ? 1 : -1;
+    float wx = wxr;
+    float zs = 100000;
+    // overpasses every 260 m
+    float zo = 260*(1 - frac(S/260));
+    if (zo < 4) zo += 260;
+    float yo = rayH(zo, py, S, sly);
+    float zw = wallZ(11.2, side, p.x, S, sl, yaw, lane0);
+    float hw = rayH(zw, py, S, sly);
+    float zb = wallZ(17, side, p.x, S, sl, yaw, lane0);
+    float hb = rayH(zb, py, S, sly);
+    float sb = S + zb;
+    float blk = floor(sb/25);
+    float Hb = 10 + 45*pow(hash(float2(blk, side)), 1.5);
+    float alley = step(0.92, frac(sb/25));
+    if (yo > 5.2 && yo < 6.6 && zo < zg) {
+        zs = zo;
+        col = float3(0.05, 0.05, 0.06) + float3(1, 0.7, 0.4)*0.6*step(yo, 5.35)*step(0.5, frac(p.x*zo*0.5));
+        col = lerp(col, haze, 1 - exp(-zo*0.004));
+    } else if (zg < 99999 && abs(wx) <= 11.2) {
+        float s = S + zg;
+        zs = zg;
+        float lit = pool(s);
+        float aw = abs(wx);
+        float dash = step(0.5, frac(s/12));
+        col = (0.04 + 0.03*tex2D(sampler_noise_hq, float2(wx*0.3, s*0.05)).x)*(0.5 + 1.5*lit)*float3(1, 0.85, 0.7);
+        float lines = ((1 - smoothstep(0.07, 0.12, abs(aw - 3.6))) + (1 - smoothstep(0.07, 0.12, abs(aw - 7.2))))*dash + (1 - smoothstep(0.07, 0.12, abs(aw - 10.6)));
+        col += lines*float3(0.8, 0.8, 0.75)*(0.25 + 0.75*lit);
+        col = lerp(col, float3(0.2, 0.2, 0.22)*(0.5 + lit), step(aw, 0.45));
+        col += float3(1, 0.55, 0.2)*0.08*lit;
+        col = lerp(col, haze, 1 - exp(-zg*0.004));
+    } else if (zw > 0 && zw < zg && hw < 1.1) {
+        zs = zw;
+        float sw = S + zw;
+        col = float3(0.09, 0.09, 0.1)*(0.6 + 0.8*pool(sw)) + float3(1, 0.6, 0.2)*step(abs(hw - 0.8), 0.04)*step(0.7, frac(sw/4))*0.8;
+        col = lerp(col, haze, 1 - exp(-zw*0.004));
+    } else if (zb > 0 && hb < Hb && hb > -40 && alley < 0.5) {
+        // buildings lining the expressway: windows, vertical neon signs, billboards
+        zs = zb;
+        float2 g = float2(sb/1.6, hb/3.2);
+        float win = step(0.25, frac(g.x))*step(0.3, frac(g.y))*step(0.45, hash(floor(g) + blk*7.1 + side));
+        float3 wc = lerp(float3(1.0, 0.8, 0.55), float3(0.55, 0.85, 1.0), step(0.7, hash(floor(g) + blk)));
+        col = float3(0.03, 0.03, 0.045) + win*wc*0.55;
+        float3 nc = 0.5 + 0.5*cos(6.2832*(hash(float2(blk, 5)) + float3(0, 0.33, 0.67)));
+        float fb = frac(sb/25);
+        float sign1 = step(0.03, fb)*step(fb, 0.07)*step(4, hb)*step(hb, Hb - 4)*step(0.3, frac(hb/2.2));
+        col = lerp(col, nc*1.8*(0.8 + 0.2*sin(time*12 + blk)), sign1);
+        float board = step(0.25, fb)*step(fb, 0.7)*step(Hb - 11, hb)*step(hb, Hb - 3)*step(0.55, hash(float2(blk, side + 9)));
+        col = lerp(col, lerp(nc, nc.zxy, saturate((hb - Hb + 11)/8))*(1.2 + 0.2*sin(hb*20)), board);
+        col = lerp(col, haze, 1 - exp(-zb*0.004));
+    } else if (py < 0) {
+        // the city far below, seen past the barrier
+        float zl = min(zg, 400);
+        col = float3(0.02, 0.015, 0.03) + float3(1, 0.75, 0.45)*step(0.96, hash(floor(float2(p.x*zl, zl)*0.4)))*0.7;
+        col = lerp(col, haze, 1 - exp(-zl*0.006));
+    }
+    // sodium lamps over the median
+    for (int k = 0; k < 12; k++) {
+        float sk = (floor(S/30) + 1 + k)*30;
+        float zk = sk - S;
+        if (zk < zs) {
+            float rk = roadX(sk) - roadX(S) - zk*sl + zk*yaw;
+            col += float3(1.0, 0.6, 0.25)*lightDot(p, float2((rk - lane0)/zk, hy + (7.5 - camH + yrel(zk, S, sly))/zk), 0.4/zk)*0.9*exp(-zk*0.004);
+        }
+    }
+    // traffic: 0-5 our direction in our three lanes (we weave past), 6-9 oncoming
+    float zbest = zs;
+    for (int c = 0; c < 10; c++) {
+        float fc = c;
+        float onc = step(5.5, fc);
+        float m3 = fc - 3*floor(fc/3);
+        float lanes = (onc > 0) ? 1.75 + 3.5*m3 : -1.75 - 3.5*m3;
+        float zc = (onc > 0) ? frac((fc*97.1 - 25*time - S)/360)*360 - 30 : frac((fc*61.3 + 25*time - S)/360)*360 - 30;
+        if (zc > 2 && zc < zbest) {
+            float sc = S + zc;
+            float rc = roadX(sc) - roadX(S) - zc*sl + zc*yaw;
+            float yr = yrel(zc, S, sly);
+            float cx0 = (lanes + rc - lane0)/zc;
+            if (abs(p.x - cx0) < 0.9/zc && p.y > hy + (yr - camH)/zc && p.y < hy + (yr + 1.35 - camH)/zc) {
+                zbest = zc;
+                float3 body = 0.5 + 0.45*cos(6.2832*(hash(float2(fc, 9)) + float3(0, 0.33, 0.67)));
+                col = lerp(body*0.06*(1 + pool(sc)*3), haze, 1 - exp(-zc*0.004));
+            }
+            float3 lc = (onc > 0) ? float3(1, 0.95, 0.85) : float3(1, 0.08, 0.05);
+            float ly = hy + (yr + 0.8 - camH)/zc;
+            float r = ((onc > 0) ? 0.25 : 0.12)/zc;
+            float bright = (onc > 0) ? 1 : 1 + 1.5*q8;
+            col += lc*bright*(lightDot(p, float2(cx0 - 0.65/zc, ly), r) + lightDot(p, float2(cx0 + 0.65/zc, ly), r))*0.6*exp(-zc*0.005);
+        }
+    }
+    ret = 1 - exp(-col*1.6);
+""",
+)
+
+PRESETS["Claude - Touge Night Run"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["S = 0;"],
+    frame=BEAT + [
+        "S = S + 0.55 + 0.45*bass_att + 1.5*punch;",
+        "cv = -22*0.000121*sin(S*0.011) - 10*0.000729*sin(S*0.027 + 1) - 4*0.003969*sin(S*0.063 + 2);",
+        "q1 = S; q2 = -1.6 + 0.3*sin(time*0.5); q3 = cv*8; q4 = cv*6;",
+        "q5 = 18 + 7*sin(time*0.21) - 5*punch; q6 = 0.6*sin(time*0.6); q7 = 600 - frac(time/30)*2100; q8 = punch;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=HASH + """
+float roadX(float s) { return 22*sin(s*0.011) + 10*sin(s*0.027 + 1) + 4*sin(s*0.063 + 2); }
+float roadDX(float s) { return 0.242*cos(s*0.011) + 0.27*cos(s*0.027 + 1) + 0.252*cos(s*0.063 + 2); }""" + ROAD_COMMON,
+    comp="""
+    // downhill mountain pass at night: only headlights, guardrails and a rival to chase
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float roll = q4;
+    p = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+    float S = q1, lane0 = q2, yaw = q3;
+    float camH = 1.15, hy = 0.08, dz = hy - p.y;
+    float sl = roadDX(S);
+    float head = atan(sl) + yaw;
+    float zr = q5, xr = lane0 + q6, zon = q7;
+    // sky: stars and far ridges
+    float3 col = lerp(float3(0.04, 0.05, 0.1), float3(0.0, 0.0, 0.02), saturate((p.y - hy)*3));
+    col += step(0.997, hash(floor((p + float2(head, 0))*300)))*0.6*saturate((p.y - hy)*8);
+    float rx = p.x + head*0.9;
+    float ridge = hy + 0.05 + 0.04*sin(rx*5 + 1) + 0.02*sin(rx*13 + 2) + 0.008*sin(rx*37);
+    col = lerp(col, float3(0.01, 0.012, 0.02), step(p.y, ridge));
+    float zs = 100000;
+    float zg = (dz > 0) ? camH/dz : 100000;
+    float side;
+    if (dz > 0) {
+        float rel0 = roadX(S + zg) - roadX(S) - zg*sl + zg*yaw;
+        side = (p.x*zg - rel0 + lane0 > 0) ? 1 : -1;
+    } else {
+        float rel0 = roadX(S + 80) - roadX(S) - 80*sl + 80*yaw;
+        side = (p.x*80 - rel0 + lane0 > 0) ? 1 : -1;
+    }
+    // tree walls either side, tall enough to rise above the horizon
+    float zt = wallZ(7.5, side, p.x, S, sl, yaw, lane0);
+    float ht = camH - dz*zt;
+    float st = S + zt;
+    float treeH = 8 + 6*tex2D(sampler_noise_hq, float2(st*0.004, side*0.3 + 0.5)).x + 2*tex2D(sampler_noise_hq, float2(st*0.03, side*0.3)).x;
+    if (zt > 0 && zt < zg && ht > 0 && ht < treeH) {
+        zs = zt;
+        float leaf = tex2D(sampler_noise_hq, float2(st*0.15, ht*0.2)).x;
+        float beam = exp(-zt*0.05)*0.5 + exp(-abs(zt - zr - 14)*0.1)*0.3*step(zr, zt);
+        col = float3(0.01, 0.025, 0.015)*(0.4 + leaf) + float3(0.25, 0.35, 0.2)*beam*leaf*0.4;
+    } else if (dz > 0) {
+        float z = zg;
+        float s = S + z;
+        float rel = roadX(s) - roadX(S) - z*sl + z*yaw;
+        float wx = p.x*z - rel + lane0;
+        float zw = wallZ(3.9, side, p.x, S, sl, yaw, lane0);
+        float hw = camH - dz*zw;
+        // headlight beams: ours, the rival's (ahead of it) and the oncoming car's
+        float myBeam = exp(-z*0.03)*exp(-pow((wx - lane0)/(1.5 + z*0.18), 2));
+        float rBeam = step(zr, z)*exp(-pow((z - zr - 14)/16, 2))*exp(-pow((wx - xr)/2.5, 2));
+        float oBeam = step(2, zon)*step(z, zon)*exp(-pow((zon - z - 14)/16, 2))*exp(-pow((wx - 1.6)/2.5, 2));
+        float light = 0.05 + 1.3*myBeam + 0.9*rBeam + 1.2*oBeam;
+        if (abs(wx) > 3.9 && zw > 0 && zw < z && hw < 0.8) {
+            // guardrail: rail band, posts, orange reflectors
+            zs = zw;
+            float sw = S + zw;
+            float lw = 0.05 + 1.3*exp(-zw*0.03)*0.6;
+            float rail = step(0.45, hw);
+            float post = step(frac(sw/2.5), 0.08);
+            col = float3(0.5, 0.52, 0.55)*lw*max(rail, post*0.6) + float3(1, 0.5, 0.1)*step(abs(hw - 0.6), 0.05)*step(frac(sw/10), 0.04)*(0.5 + 2*lw);
+        } else if (abs(wx) > 3.9) {
+            zs = z;
+            col = float3(0.015, 0.02, 0.012)*light*(0.5 + tex2D(sampler_noise_hq, float2(wx*0.2, s*0.1)).x);
+        } else {
+            zs = z;
+            float aw = abs(wx);
+            col = float3(0.12, 0.12, 0.13)*(0.6 + 0.6*tex2D(sampler_noise_hq, float2(wx*0.4, s*0.08)).x)*light;
+            float yel = (1 - smoothstep(0.04, 0.07, abs(aw - 0.12)));
+            float edge = (1 - smoothstep(0.06, 0.1, abs(aw - 3.25)));
+            col += float3(1, 0.75, 0.1)*yel*(0.1 + light) + float3(0.9, 0.9, 0.85)*edge*(0.05 + 0.8*light);
+        }
+    }
+    // the rival: body, tail lights (brake on the beat), headlight spill
+    if (zr > 2 && zr < zs) {
+        float sc = S + zr;
+        float rc = roadX(sc) - roadX(S) - zr*sl + zr*yaw;
+        float cx0 = (xr + rc - lane0)/zr;
+        if (abs(p.x - cx0) < 0.85/zr && p.y > hy - camH/zr && p.y < hy - (camH - 1.25)/zr) {
+            col = float3(0.85, 0.86, 0.9)*(0.08 + 0.5*exp(-zr*0.03));
+        }
+        float ly = hy - (camH - 0.75)/zr;
+        float r = 0.12/zr;
+        col += float3(1, 0.06, 0.03)*(1 + 2*q8)*(lightDot(p, float2(cx0 - 0.6/zr, ly), r) + lightDot(p, float2(cx0 + 0.6/zr, ly), r))*0.7;
+    }
+    // occasional oncoming car: blinding headlights in the other lane
+    if (zon > 2 && zon < zs + 5) {
+        float sc = S + zon;
+        float rc = roadX(sc) - roadX(S) - zon*sl + zon*yaw;
+        float cx0 = (1.6 + rc - lane0)/zon;
+        float ly = hy - (camH - 0.7)/zon;
+        float r = 0.35/zon;
+        col += float3(1, 0.97, 0.9)*(lightDot(p, float2(cx0 - 0.6/zon, ly), r) + lightDot(p, float2(cx0 + 0.6/zon, ly), r))*1.2;
+    }
+    ret = 1 - exp(-col*1.8);
+""",
+)
+
+
+# ---------------------------------------------------------------- terrain fly-through (ray marched)
+VNOISE = HASH + """
+float vnoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f*f*(3 - 2*f);
+    float a = hash(i), b = hash(i + float2(1, 0)), c = hash(i + float2(0, 1)), d = hash(i + float2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}"""
+
+PRESETS["Claude - Mountain Valley Flight"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fz = 0;"],
+    frame=BEAT + [
+        "fz = fz + 0.12 + 0.1*bass_att + 0.3*punch;",
+        "q1 = fz; q2 = punch; q3 = min(bass_att, 2);",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=VNOISE + """
+float pathX(float z) { return 14*sin(z*0.018) + 6*sin(z*0.043 + 1); }
+float terrain(float2 p, int oct)
+{
+    float h = 0;
+    float amp = 1;
+    float2 q = p*0.06;
+    for (int i = 0; i < 6; i++) {
+        if (i >= oct) break;
+        float n = 1 - abs(vnoise(q)*2 - 1);
+        h += n*n*amp;
+        amp *= 0.5;
+        q = q*2.03 + float2(1.7, 9.2);
+    }
+    float vx = abs(p.x - pathX(p.y));
+    return h*16*(0.06 + 0.94*smoothstep(3.0, 26.0, vx));
+}""",
+    comp="""
+    // fly along a winding valley; ridges rise on both sides, peaks appear as it bends
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float fz = q1;
+    float3 ro = float3(pathX(fz), 0, fz);
+    float3 ah = float3(pathX(fz + 6), 0, fz + 6);
+    ro.y = 3.2 + 0.8*sin(time*0.23) + terrain(ro.xz, 3)*0.4;
+    float3 fw = normalize(float3(ah.x - ro.x, 0.25, ah.z - ro.z));
+    float3 rt = normalize(cross(float3(0, 1, 0), fw));
+    float3 up = cross(fw, rt);
+    float bank = (pathX(fz + 12) - 2*pathX(fz + 6) + pathX(fz))*0.08;
+    p = float2(p.x*cos(bank) - p.y*sin(bank), p.x*sin(bank) + p.y*cos(bank));
+    float3 rd = normalize(fw*1.1 + rt*p.x + up*p.y);
+    float3 sun = normalize(float3(-0.7, 0.3, 0.65));
+    float sd = saturate(dot(rd, sun));
+    float3 sky = lerp(float3(1.0, 0.62, 0.4), float3(0.25, 0.4, 0.75), saturate(rd.y*2.5));
+    sky += float3(1, 0.8, 0.5)*(pow(sd, 400)*4 + pow(sd, 8)*0.3*(1 + 0.5*q3));
+    float t = 0.2;
+    float hit = 0;
+    float tl = t;
+    for (int i = 0; i < 100; i++) {
+        float3 pos = ro + rd*t;
+        float d = pos.y - terrain(pos.xz, 4);
+        if (d < 0) { hit = 1; break; }
+        tl = t;
+        t += max(d*0.4, 0.01*t + 0.02);
+        if (t > 260) break;
+    }
+    if (hit > 0) {
+        // refine the crossing between the last point above and the first below
+        for (int j = 0; j < 6; j++) {
+            float tm = 0.5*(tl + t);
+            float3 pm = ro + rd*tm;
+            if (pm.y - terrain(pm.xz, 4) < 0) t = tm; else tl = tm;
+        }
+    }
+    float3 col = sky;
+    if (hit > 0) {
+        float3 pos = ro + rd*t;
+        float e = 0.03 + 0.002*t;
+        float h0 = terrain(pos.xz, 4);
+        float3 n = normalize(float3(terrain(pos.xz - float2(e, 0), 5) - terrain(pos.xz + float2(e, 0), 5), 2*e, terrain(pos.xz - float2(0, e), 5) - terrain(pos.xz + float2(0, e), 5)));
+        // soft shadow toward the sun
+        float sh = 1;
+        float ts = 0.3;
+        for (int k = 0; k < 18; k++) {
+            float3 sp = pos + sun*ts;
+            float dd = sp.y - terrain(sp.xz, 3);
+            sh = min(sh, saturate(8*dd/ts));
+            ts += max(dd*0.5, 0.4);
+            if (sh < 0.01 || ts > 60) break;
+        }
+        float dif = saturate(dot(n, sun))*sh;
+        float slope = n.y;
+        float3 grass = float3(0.18, 0.28, 0.09), rock = float3(0.32, 0.27, 0.24), snow = float3(1, 0.98, 0.96);
+        float3 alb = lerp(rock, grass, smoothstep(0.7, 0.85, slope)*(1 - smoothstep(5, 8, h0)));
+        alb = lerp(alb, snow, smoothstep(7.5, 9, h0 + slope*2)*smoothstep(0.5, 0.7, slope));
+        float water = 1 - smoothstep(0.25, 0.35, h0);
+        alb = lerp(alb, float3(0.1, 0.2, 0.3), water);
+        col = alb*(0.08 + 1.5*dif*float3(1, 0.82, 0.62)) + alb*float3(0.25, 0.35, 0.55)*0.35*slope;
+        col += water*float3(1, 0.7, 0.45)*pow(saturate(dot(rd - 2*dot(rd, n)*n, sun)), 20);
+        float3 haze = lerp(float3(0.55, 0.62, 0.8), float3(1.0, 0.7, 0.5), pow(sd, 3));
+        col = lerp(col, haze, 1 - exp(-t*0.011));
+    }
+    ret = 1 - exp(-col*1.4);
+""",
+)
+
+# ---------------------------------------------------------------- future megacity (ray-marched SDF)
+FUTURE_PRE = """
+float h21(float2 p) { float3 q = frac(float3(p.xyx)*0.1031); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }
+float box(float3 p, float3 b) { float3 q = abs(p) - b; return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0); }
+// towers from the ground (up to y = top) and from the ceiling (down to y = bot)
+float midCell(float2 c) { return step(-1.5, c.x)*step(c.x, 0.5); }
+float topOf(float2 c) { float r = h21(c + 3.7); return lerp(-4 + 15*r*r, -3.6 - 5*r, midCell(c)); }
+float botOf(float2 c) { float r = h21(c + 9.1); return lerp(4 - 14*r*r, 3.4 + 5*r, midCell(c)); }
+float2 hwOf(float2 c) { return 1.0 + 0.55*float2(h21(c), h21(c + 1.3)); }
+float bridgeY(float bz) { return h21(float2(bz, 4.4)) > 0.5 ? 2.5 : -2.3; }
+float sceneD(float3 p)
+{
+    float2 c = floor(p.xz/4);
+    float2 lp = p.xz - c*4 - 2;
+    float2 hw = hwOf(c);
+    float top = topOf(c), bot = botOf(c);
+    float d = box(float3(lp.x, p.y - (top - 40)*0.5, lp.y), float3(hw.x, (top + 40)*0.5, hw.y));
+    d = min(d, box(float3(lp.x, p.y - (bot + 40)*0.5, lp.y), float3(hw.x*0.85, (40 - bot)*0.5, hw.y*0.85)));
+    // floating mid-level blocks beside the corridor
+    if (h21(c + 5.5) > 0.55 && midCell(c) < 0.5) {
+        float my = -0.5 + 5*(h21(c + 6.6) - 0.5);
+        d = min(d, box(float3(lp.x, p.y - my, lp.y), float3(hw.x*0.7, 0.9, hw.y*0.7)));
+    }
+    // never step past the cell wall: neighbours may hold something closer
+    float2 wall = 2 - abs(lp);
+    d = min(d, min(wall.x, wall.y) + 0.06);
+    // sky-bridges spanning the corridor every 14 units (most of them)
+    float bz = floor(p.z/14);
+    float lz = p.z - bz*14 - 7;
+    if (h21(float2(bz, 2.2)) > 0.25) {
+        float by = bridgeY(bz);
+        d = min(d, box(float3(p.x, p.y - by, lz), float3(9, 0.14, 0.55)));
+        d = min(d, box(float3(p.x, p.y - by - 0.45, lz), float3(9, 0.03, 0.03)));
+    }
+    return d;
+}
+float3 neon(float k) { return k < 0.33 ? float3(0.1, 0.9, 1.0) : (k < 0.66 ? float3(1.0, 0.15, 0.7) : float3(1.0, 0.6, 0.15)); }
+"""
+
+PRESETS["Claude - Future City Flythrough"] = dict(
+    ps=3,
+    init=BEAT_INIT + ["fz = 0;"],
+    frame=BEAT + [
+        "fz = fz + 0.09 + 0.06*bass_att + 0.25*punch;",
+        "camx = 1.4*sin(fz*0.031); camy = 0.9*sin(fz*0.023 + 1);",
+        "q1 = camx; q2 = camy; q3 = fz;",
+        "q4 = 1.4*0.031*cos(fz*0.031)*3; q5 = 0.9*0.023*cos(fz*0.023 + 1)*3; q6 = -q4*0.6;",
+        "q7 = punch; q8 = min(bass_att, 2); q9 = time;",
+    ],
+    warp="""
+    ret = 0;
+""",
+    comp_pre=FUTURE_PRE,
+    comp="""
+    // a canyon of megastructures: towers rise from the depths and hang from above,
+    // bridges cross the corridor, flying traffic streams along the lanes
+    float2 p = float2((uv.x - 0.5)*texsize.x/texsize.y, 0.5 - uv.y);
+    float rl = q6;
+    p = float2(p.x*cos(rl) - p.y*sin(rl), p.x*sin(rl) + p.y*cos(rl));
+    float3 ro = float3(q1, q2, q3);
+    float3 fw = normalize(float3(q4, q5 + 0.02, 1));
+    float3 rt = normalize(cross(float3(0, 1, 0), fw));
+    float3 up = cross(fw, rt);
+    float3 rd = normalize(fw*1.0 + rt*p.x + up*p.y);
+    float t = 0.05;
+    float hit = 0;
+    for (int i = 0; i < 110; i++) {
+        float d = sceneD(ro + rd*t);
+        if (d < 0.002*t + 0.001) { hit = 1; break; }
+        t += d;
+        if (t > 140) break;
+    }
+    float3 fogc = float3(0.10, 0.05, 0.16) + float3(0.05, 0.12, 0.2)*saturate(rd.y*2) + float3(0.25, 0.08, 0.15)*saturate(-rd.y*2);
+    float3 col = fogc;
+    if (hit > 0) {
+        float3 pos = ro + rd*t;
+        float2 e = float2(0.004, 0);
+        float3 n = normalize(float3(sceneD(pos + e.xyy) - sceneD(pos - e.xyy), sceneD(pos + e.yxy) - sceneD(pos - e.yxy), sceneD(pos + e.yyx) - sceneD(pos - e.yyx)));
+        float2 c = floor(pos.xz/4);
+        float k = h21(c + 11.1);
+        float3 nc = neon(k);
+        float top = topOf(c), bot = botOf(c);
+        float bz = floor(pos.z/14);
+        float isBridge = step(abs(pos.y - bridgeY(bz)), 0.6)*step(abs(pos.z - bz*14 - 7), 0.6)*step(0.25, h21(float2(bz, 2.2)));
+        // facade: grid of windows, some lit
+        float a = abs(n.x) > 0.5 ? pos.z : pos.x;
+        float2 wc = float2(a*4, pos.y*5);
+        float wl = step(0.4, frac(wc.x))*step(0.45, frac(wc.y));
+        float on = step(0.78 - 0.1*step(0.5, h21(c + 21.7)), h21(floor(wc) + c*17));
+        float3 wcol = lerp(float3(1.0, 0.8, 0.55), nc, step(0.7, h21(floor(wc) + 3.3)));
+        col = float3(0.03, 0.035, 0.05)*(0.4 + 0.6*abs(n.y)) + wcol*wl*on*step(abs(n.y), 0.5)*0.7;
+        // neon trim along tower tops/bottoms and vertical edges
+        float trim = exp(-abs(pos.y - top)*14) + exp(-abs(pos.y - bot)*14);
+        float2 lp = pos.xz - c*4 - 2;
+        float2 hw = hwOf(c);
+        float hws = pos.y > 0 ? 0.85 : 1.0;
+        float ed = abs(n.x) > 0.5 ? abs(abs(lp.y) - hw.y*hws) : abs(abs(lp.x) - hw.x*hws);
+        float edge = exp(-ed*30)*step(0.6, k);
+        col += nc*(trim*1.4 + edge*0.6*(0.6 + 0.4*sin(pos.y*3 + q9*4)))*(1 + q7)*step(abs(n.y), 0.5);
+        // bridges: dark decks with a glowing underside strip
+        col = lerp(col, float3(0.04, 0.04, 0.06) + neon(h21(float2(bz, 9.9)))*exp(-abs(pos.y - bridgeY(bz) + 0.14)*25)*2*(0.8 + 0.4*q8), isBridge);
+        col = lerp(col, fogc, 1 - exp(-t*0.045));
+    }
+    // flying traffic: four lanes of light parallel to the corridor
+    for (int l = 0; l < 4; l++) {
+        float fl = l;
+        float odd = fl - 2*floor(fl*0.5);
+        float dir = fl < 1.5 ? -1.0 : 1.0;
+        float2 lane = float2(2.6*dir, lerp(-1.3, 1.6, odd));
+        float tl = dot(lane - ro.xy, rd.xy)/max(dot(rd.xy, rd.xy), 0.0001);
+        float3 cp = ro + rd*max(tl, 0);
+        float dl = length(cp.xy - lane);
+        float zz = cp.z - dir*q9*(14 + 3*fl);
+        float car = pow(saturate(0.5 + 0.5*sin(zz*0.35 + fl*1.7)), 40)*step(0.5, h21(float2(floor(zz*0.35/6.2832), fl)));
+        float vis = step(0, tl)*step(tl, hit > 0 ? t : 140.0);
+        float3 lc = dir < 0 ? float3(1.0, 0.95, 0.85) : float3(1.0, 0.15, 0.1);
+        col += lc*car*vis*0.0025/(dl*dl + 0.0004)*exp(-tl*0.02);
+    }
+    ret = 1 - exp(-col*1.5);
+""",
+)
+
+
+def slug(name):
+    name = name.replace("Claude - ", "").replace("Classic - ", "classic-")
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+if __name__ == "__main__":
+    for name, spec in PRESETS.items():
+        out_path(slug(name)).write_text(render(spec))
+        print("wrote", name)

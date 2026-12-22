@@ -1,6 +1,6 @@
 ;============================================================================
 ; night-forest-flight: Moonlit flight low over a forest canopy and a winding river, with fireflies that swarm on the beat.
-; Built by tools/make_worlds.py on martin's "city lights v2" engine: his
+; Built by tools/presets/make_worlds.py on martin's "city lights v2" engine: his
 ; camera, tempo tracker and 3D relief projection are kept; the world map
 ; (warp shader) and its lighting (comp shader) are new.
 ;============================================================================
